@@ -2,20 +2,20 @@
 
 > 本文件是跨对话、跨窗口协作的单一事实源。  
 > 所有工作窗口开始前先读取本文件；完成任务后先补充验收证据，再打勾。  
-> 最后更新：2026-08-07
+> 最后更新：2026-08-08
 
 ## 当前接力状态
 
 | 字段 | 当前值 |
 | --- | --- |
-| 当前阶段 | M0：现有 ADS GUI 的只读 RPC 闭环 |
-| 当前任务 | M0-06：完成 session 与 active schematic 的只读检查 |
-| 当前状态 | BLOCKED |
-| 下一任务 | M0-07：验证错误、deadline、串行和 clean shutdown |
-| 阻塞 | 切换到 schematic 后 listener accept 再次暂停；等待一次 ADS Console 线程诊断以确认恢复条件 |
-| 活跃认领 | M0-06 / codex-root-20260807f |
-| 最近完成 | M0-05：在当前 ADS 会话完成 `health` 与 `capabilities` live test |
-| 最近验证 | 切换后 `capabilities` 超时且 backlog=2；两个 `sch.oa` SHA-256 与基线仍完全一致 |
+| 当前阶段 | H0：M0 交接与新环境迁移准备 |
+| 当前任务 | H0-05：冻结 Git 基线，并在迁移时完成新电脑/服务器联合验收 |
+| 当前状态 | READY（本地 M0/H0 基线已冻结；等待 push/tag 与实际迁移验收） |
+| 下一任务 | H0-05；通过后才认领 M1-00 |
+| 阻塞 | 无；远端 push/tag 与新环境 D-01..D-09 尚未执行 |
+| 活跃认领 | 无 |
+| 最近完成 | H0-05 本地基线：审查 M0/H0、纳入 configure skill、移除 28 个 tracked pyc |
+| 最近验证 | 禁止写 pyc 时 Python 3.11/3.13 各 46/46；diff、文档链接与秘密模式检查通过 |
 
 ## 协作协议
 
@@ -49,12 +49,13 @@
 
 | 任务 | 窗口/负责人 | 开始时间 | 修改范围 | 备注 |
 | --- | --- | --- | --- | --- |
-| M0-06 | codex-root-20260807f | 2026-08-07 17:44 +08:00 | `spikes/m0/`、`tests/m0/`、`PLAN.md`、ADS read-only live test | 只读 session/window/schematic 摘要，不操作设计 |
+| 无 | — | — | — | H0-05 本地基线已冻结；远端发布与新环境验收留待后续 |
 
 ## 阶段总览
 
 - [x] F0：ADS 2025 可行性调查
-- [ ] M0：现有 ADS GUI 的只读 RPC 闭环
+- [x] M0：现有 ADS GUI 的只读 RPC 闭环
+- [ ] H0：M0 交接与新环境迁移准备
 - [ ] M1：协议、结果模型与本地 Bridge
 - [ ] M2：SSH tunnel、部署、profile 与生命周期
 - [ ] M3：session/workspace/schematic 结构化读取
@@ -173,8 +174,8 @@ GUI、无头设计和仿真三条执行通道。
     `userone`、active workspace `MyWorkspace1_wrk`（`/home/userone/MyWorkspace1_wrk`）。
     dispatcher available、queue 8、GUI concurrency 1；两端 loopback、bearer required、
     raw Python/AEL/write 均 false。
-- [ ] M0-06：完成 session 与 active schematic 的只读检查
-  - 状态：BLOCKED
+- [x] M0-06：完成 session 与 active schematic 的只读检查
+  - 状态：DONE
   - 依赖：M0-05
   - 验收：返回当前窗口类型、LCV 名称、instance/net/parameter 摘要；远端设计文件无变化。
   - 进行中证据：[ADS runtime](spikes/m0/ads_runtime.py)、
@@ -191,24 +192,85 @@ GUI、无头设计和仿真三条执行通道。
     schematic 窗口切为当前窗口后重试。用户切换后，重试在进入 ADS API 前的
     `capabilities` 即超时；listener 仍在 `127.0.0.1:48765`、backlog 为 2，两个新增 Python
     线程均处于 `futex_wait_queue`。两个 `sch.oa` 的 SHA-256 复核与基线完全一致。
-- [ ] M0-07：验证错误、deadline、串行和 clean shutdown
-  - 状态：PENDING
+  - 验收证据：最终 instance `fab2b651-eba0-449a-a8cf-e66007155a69` 返回当前
+    `SCHEMATIC_WINDOW`、LCV `MyLibrary1_lib:BJT_IV_Gm_PowerCalcs:schematic`、14 个
+    instance、5 个 net 和 322 个 parameter；200 项参数上限触发
+    `parameters.truncated=true`。两个 `sch.oa` 与 `.ds`/`.dds` 在最终 RPC 前后 SHA-256
+    完全一致。
+- [x] M0-07：验证错误、deadline、串行和 clean shutdown
+  - 状态：DONE
   - 依赖：M0-05
   - 验收：无副作用错误结构化返回；请求串行；client timeout 不造成重复执行；server 可干净停止。
-  - 验收证据：待填写。
-- [ ] M0-08：记录 M0 结论并决定 dispatcher 生产化路径
-  - 状态：PENDING
+  - 验收证据：[live resilience probe](spikes/m0/live_ads_resilience.py)、
+    [dispatcher tests](tests/m0/test_main_thread_dispatcher.py)、
+    [server/runtime tests](tests/m0/test_ads_runtime.py)。最终 live 6/6 checks 通过：401、
+    `TARGET_MISMATCH`、非法 payload、deadline bounded、deadline 后恢复、4 个并发 caller
+    全部完成；100 ms 请求在 19 ms 内完成。确定性的 queued/running timeout、
+    `completion_unknown`、无重复执行和串行由本地测试覆盖。旧 instance
+    `089dffd7-1747-4a21-a5f3-a1d8365ccfbe` clean stop，同端口启动最终新 instance；
+    Python 3.11/3.13 各 46/46 通过。
+- [x] M0-08：记录 M0 结论并决定 dispatcher 生产化路径
+  - 状态：DONE
   - 依赖：M0-06、M0-07
   - 验收：明确 `_pde_app` 是否可接受、Qt queued signal 是否需要验证、已知版本风险与降级方案。
-  - 验收证据：待填写。
+  - 验收证据：[M0 验收结果与 dispatcher 决策](docs/m0-results-and-dispatcher-decision.zh-CN.md)。
+    `_pde_app` 仅作为 ADS 2025 版本锁定 fallback；M1 必须先验证 Qt event-loop IPC/queued
+    GUI slot。生产架构采用 ADS 外部 bridge + GUI-thread Qt thin adapter；Qt/private API
+    不可用时 fail closed，不回退到任意 Python/AEL。
 
 **M0 阶段验收门：**
 
-- [ ] G0-01：现有 ADS GUI 内返回 `is_pde_app=True` 的结构化 health
-- [ ] G0-02：只读读取当前 workspace、window 和 schematic 摘要
-- [ ] G0-03：listener 仅绑定 loopback，SSH tunnel 外不可达
-- [ ] G0-04：错误、deadline、串行和 stop/restart 行为有证据
-- [ ] G0-05：确认 M0 没有修改远端设计和数据文件
+- [x] G0-01：现有 ADS GUI 内返回 `is_pde_app=True` 的结构化 health
+- [x] G0-02：只读读取当前 workspace、window 和 schematic 摘要
+- [x] G0-03：listener 仅绑定 loopback，SSH tunnel 外不可达
+- [x] G0-04：错误、deadline、串行和 stop/restart 行为有证据
+- [x] G0-05：确认 M0 没有修改远端设计和数据文件
+
+---
+
+## H0：M0 交接与新环境迁移准备
+
+**目标：** 把 M0 从“当前对话和机器上已经完成”转换为“新本地电脑和新 ADS 服务器可以按
+明确基线恢复并接续 M1”。H0 不修改 ADS 设计，也不启动 M1 实现。
+
+- [x] H0-01：建立仓库入口和阅读顺序
+  - 状态：DONE
+  - 交付：根 [`README.md`](README.md)，明确项目状态、文档地图、本地验证和安全边界。
+- [x] H0-02：建立 M0→M1 任务交接
+  - 状态：DONE
+  - 交付：[`docs/m0-to-m1-handoff.zh-CN.md`](docs/m0-to-m1-handoff.zh-CN.md)，明确
+    可复用/不可生产化内容、R-010/R-011/R-012、M1-00 输入与验收条件。
+- [x] H0-03：建立新电脑/服务器迁移和配置清单
+  - 状态：DONE
+  - 交付：[`docs/new-pc-and-server-migration.zh-CN.md`](docs/new-pc-and-server-migration.zh-CN.md)、
+    [迁移变量示例](config/migration-values.example.env)、
+    [Help MCP 配置示例](.codex/config.example.toml)和 `.gitignore`。
+  - 约束：示例不包含秘密；M0 不自动读取迁移变量；正式 profile loader 仍属于 M2。
+- [x] H0-04：验收交接包
+  - 状态：DONE
+  - 验收证据：Python 3.11/3.13 在 `-W error` 下各 46/46；`git diff --check` 通过；本次
+    新增/更新 Markdown 相对链接全部存在；交接文件未命中 private key、Bearer literal 或
+    32+ 字符硬编码 token 模式。
+- [ ] H0-05：冻结 Git 基线并完成新环境联合验收
+  - 状态：READY
+  - 依赖：H0-01..H0-04
+  - 交付：维护者审查当前全部 M0/H0 diff，移除 Git 已跟踪的 `__pycache__/`/`*.pyc` 生成物，
+    创建并推送明确 commit，建议添加 annotated `m0-complete` tag；迁移时完成手册 D-01..D-09
+    并在本计划记录新环境证据。
+  - 验收：新电脑从远端获取同一 commit/tag、工作区干净、M0 测试通过；新服务器的 SSH、
+    ADS/许可、GUI/Python/Qt、Help MCP、loopback/token 和测试 workspace 检查全部通过。
+  - 当前进展：
+    - [x] 审查并冻结本地 M0/H0 变更，包含 `configure-ads2025-linux` skill；秘密模式检查通过。
+    - [x] 从 Git 基线移除 28 个已跟踪 `.pyc`，并在禁止生成 pyc 的模式下完成双版本回归。
+    - [ ] push 明确 commit，并建议创建/push annotated `m0-complete` tag。
+    - [ ] 在新电脑和新服务器完成迁移手册 D-01..D-09。
+
+**H0 阶段验收门：**
+
+- [x] GH0-01：任务交接、环境需求、配置盘点和恢复步骤均已形成版本化文档
+- [x] GH0-02：交接包通过双 Python 回归、文档链接和秘密模式检查
+- [ ] GH0-03：M0 最终 Git commit/tag 已推送，新电脑可从该基线恢复
+- [ ] GH0-04：新 ADS 服务器通过迁移手册 D-01..D-09
 
 ---
 
@@ -216,6 +278,7 @@ GUI、无头设计和仿真三条执行通道。
 
 **目标：** 将 M0 spike 生产化为可单元测试的 Python 包和本地模式。
 
+- [ ] M1-00：验证 Qt event-loop IPC、queued GUI slot、异常后恢复与窗口切换稳定性
 - [ ] M1-01：建立 `src/ads_bridge` 包、测试目录和开发配置
 - [ ] M1-02：实现版本化 protocol、request ID、操作注册表和 schema 校验
 - [ ] M1-03：实现统一 `ExecutionResult`、`HealthReport`、`CapabilityReport` 和错误分类
@@ -387,25 +450,83 @@ GUI、无头设计和仿真三条执行通道。
 | D-007 | M0 使用有界 JSON/HTTP `POST /rpc`，不复刻 Keysight XML-RPC 示例 | 已接受 | M0-01 协议评审 |
 | D-008 | M0 即使仅监听 loopback 也强制每实例 256 bit bearer token | 已接受 | 共享服务器上的 loopback 不提供用户隔离 |
 | D-009 | GUI 请求全局串行；deadline 后不能宣称已取消，request ID 防止重复执行 | 已接受 | ADS GUI 主线程和 private dispatcher 的真实边界 |
+| D-010 | M0 完成后先执行 H0 交接/迁移门；新环境通过 D-01..D-09 后才启动 M1-00 | 已接受 | 用户确认迁移到新电脑和新服务器，并同意先建立交接包 |
 
 ## 已知风险与待验证问题
 
 | 编号 | 风险/问题 | 处理阶段 | 当前状态 |
 | --- | --- | --- | --- |
-| R-001 | `_pde_app.ui.execute_in_main_thread()` 是 private API | M0/M1 | 待 live test 与隔离 |
-| R-002 | `execute_in_main_thread()` 无直接返回值 | M0 | 待验证 result box + Event |
-| R-003 | GUI task 的通用安全取消能力未知 | M0/M6 | 待查任务专用 API |
+| R-001 | `_pde_app.ui.execute_in_main_thread()` 是 private API | M0/M1 | M0 已隔离并 live 验证；仅保留 ADS 2025 版本锁定 fallback，M1 优先 Qt GUI slot |
+| R-002 | `execute_in_main_thread()` 无直接返回值 | M0 | 已完成 result mailbox + Event live 验证 |
+| R-003 | GUI task 的通用安全取消能力未知 | M0/M6 | M0 决定 running 后不强制取消，返回 `completion_unknown` 并等待真实完成 |
 | R-004 | PDK/CDF 对参数修改和 netlist 的影响 | M4/M5 | 待专用 workspace 验证 |
 | R-005 | SSH login shell 中 `hpeesofsim` 动态库环境不完整 | M5 | 已发现，待 resolver 实现 |
 | R-006 | 当前服务器没有用户级 ads-bridge Addon 配置 | M0/M2 | 预期状态，尚未安装 |
 | R-007 | 多窗口同时编辑本计划可能产生竞争 | 全程 | 通过认领表和最小修改约束降低风险 |
 | R-008 | ic-transfer 服务健康但本地 upload 认证失败 | M0-03/M2 | 已解除；重新配置后 upload 成功 |
 | R-009 | ic-transfer 数据根与 ADS 用户之间没有只读文件交接权限 | M0-03/M2 | 本次已解除：由继承 `ictransfer` 组的新 SSH 会话将已验证文件物化到 `userone` 私有 runtime；长期策略留待 M2 |
-| R-010 | 首次 health callback 后 ADS embedded Python background listener 一度不再 accept，Console 再次执行后 backlog 自动排空 | M0-05/M0-07 | 修复错误 workspace API 后连续 3 次独立 tunnel 均通过，暂未复现；M0-07 继续压力验证 |
+| R-010 | ADS embedded Python background listener 存在突发调度暂停 | M0-05/M0-07/M1 | 已复现且可自动恢复；30 秒最终并发通过，但 M0 HTTP background thread 不生产化，M1 先验证 Qt event-loop IPC |
+| R-011 | M0 server 的 authenticated pre-dispatch validation error 未回显 request identity，严格 client 会拒绝 | M1 | M0 已记录且 live helper 不放宽 client；M1 解析层必须修复并端到端测试 |
+| R-012 | 当前 Help MCP、M0 client/live probe 含机器相关路径、SSH alias 和端口 | H0/M2 | H0 已建立盘点和示例；新环境不得复用旧 token/路径，正式 profile/config loader 留待 M2 |
 
 ## 工作记录
 
 按时间倒序追加简短记录；详细分析写入 `docs/`，这里只保留接力所需信息。
+
+### 2026-08-08 — H0 本地交接基线冻结，等待远端发布和实际迁移
+
+- 新增根 `README.md`、M0→M1 交接、新电脑/服务器迁移手册、迁移变量示例和 Help MCP
+  配置示例；补充 `.gitignore`，避免新的 Python 缓存、虚拟环境、本地配置和秘密文件进入 Git。
+- 文档将 `IC_Server_Local`、`/home/userone`、旧 runtime 和 `48765` 明确标为历史证据；新环境
+  使用独立 SSH alias、路径和全新 token。服务器清单覆盖 ADS 安装根、经授权许可服务、
+  GUI/DISPLAY、bundled Python、PySide2/Qt、SELinux/systemd 和 LSB/runtime compatibility。
+- Python 3.11/3.13 在 `-W error` 下各 46/46；`git diff --check`、本次文档相对链接和交接文件
+  秘密模式检查通过。测试产生的已跟踪 `.pyc` 变化已还原，没有混入交接成果。
+- H0-01..H0-04 与 GH0-01..GH0-02 已勾选。本次 commit 冻结本地 M0/H0 基线；H0-05 保持
+  READY，远端 push/tag 和新服务器 D-01..D-09、GH0-03..GH0-04 留待后续。
+- 本地基线纳入 `.codex/skills/configure-ads2025-linux/SKILL.md`；审查确认该目录只有此文档，
+  变更文件未命中 private key、Bearer literal、长 token 或 SSH public key 模式。
+- 从 Git 基线移除 28 个历史上已跟踪的 `.pyc`。设置 `PYTHONDONTWRITEBYTECODE=1` 后重新运行
+  Python 3.11/3.13，各 46/46 通过且没有重新生成 `.pyc`。
+
+### 2026-08-08 — M0 完成，按用户要求停止
+
+- 最终 instance `fab2b651-eba0-449a-a8cf-e66007155a69` 的 `session.inspect` 与
+  `schematic.inspect_active` live 通过：读取
+  `MyLibrary1_lib:BJT_IV_Gm_PowerCalcs:schematic`，返回 14 instances、5 nets、322
+  parameters；200 项摘要上限正确截断。
+- M0-07 最终 live resilience 6/6 checks 为 true；4 个并发 caller 全部成功，同一 instance、
+  HTTP 200。100 ms deadline 本次 19 ms 完成；确定性 timeout/恢复/串行由本地测试覆盖。
+- 最终 RPC 前后两个 `sch.oa`、一个 `.ds` 和一个 `.dds` 的 SHA-256 逐项一致；listener 仍仅
+  绑定 `127.0.0.1:48765`。Python 3.11/3.13 各 46/46 通过。
+- 完成 [M0 验收结果与 dispatcher 决策](docs/m0-results-and-dispatcher-decision.zh-CN.md)：
+  M0 证明 ADS GUI 只读 bridge 可行；in-process Python HTTP background thread 不进入生产。
+  M1 下一步改为 M1-00，先验证 ADS 外部 bridge + Qt event-loop IPC/queued GUI slot。
+- M0-01..M0-08 与 G0-01..G0-05 全部勾选；活跃认领已清除，按用户要求不启动 M1。
+
+### 2026-08-08 — 最终 M0 runtime 已部署，等待一次 Console 切换
+
+- ADS Help 确认公开只读 `app.find_windows_by_type(WindowType.SCHEMATIC_WINDOW)`。为解决
+  Python Console 占据 `current_window()` 的语义冲突，实现保守 fallback：仅在恰好一个已打开
+  schematic 时读取；零个或多个均拒绝，不切换 GUI、不打开设计。
+- R-010 再次稳定复现：live `NO_ACTIVE_SCHEMATIC` 返回后，下次请求在无需 dispatcher 的
+  `capabilities` 即超时。实现因此将已知领域错误改为 GUI callback 内的非抛出 typed result，
+  再由 HTTP 层映射；生产化仍需在 M0-08 记录更严格的异常边界/Qt 方案。
+- 新增 M0-07 live resilience probe，并增加 deadline `completion_unknown` 与非抛出领域错误
+  回归；Python 3.11/3.13 在 `-W error` 下各 46/46 通过。
+- 按 `ic-transfer` skill 将最终代码部署到
+  `/home/userone/ads-bridge-lite-m0-final-20260808-161722`；目录 `0700`、文件 `0600`，上传、
+  下载回读与最终文件 SHA-256 一致，临时校验目录已清理。等待 Console clean stop 旧实例并
+  启动最终 runtime。
+
+### 2026-08-08 — 主机/ADS 重启，等待重新 bootstrap M0-06
+
+- 用户重启 `IC_Server_Local` 和 ADS；动态注入 `sys.modules` 的
+  `ads_bridge_m0_runtime_06` 随旧 ADS 进程退出而消失，随后直接 import 返回预期的
+  `ModuleNotFoundError`。这不是 runtime 文件丢失。
+- SSH 只读核验确认 `/home/userone/ads-bridge-lite-m0-06-20260807-175226` 及三个关键模块仍在，
+  目录 `0700`、文件 `0600`；新 ADS 主进程 PID 3299，端口 `127.0.0.1:48765` 当前空闲。
+- 当前只需在新 ADS Python Console 重新执行完整 bootstrap；持久 Addon 自动加载属于 M2。
 
 ### 2026-08-07 — M0-06 首轮 live：session 通过，等待 active schematic
 

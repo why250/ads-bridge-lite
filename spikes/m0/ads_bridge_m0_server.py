@@ -119,6 +119,13 @@ class _Runtime:
     started_at: str
 
 
+@dataclass(frozen=True)
+class OperationFailure:
+    """Internal non-raising failure returned by an ADS GUI callback."""
+
+    code: str
+
+
 _LIFECYCLE_LOCK: Final = threading.RLock()
 _RUNTIME: _Runtime | None = None
 
@@ -723,6 +730,33 @@ class _M0RequestHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if isinstance(outcome.value, OperationFailure):
+            if (
+                request["operation"] == "schematic.inspect_active"
+                and outcome.value.code == "NO_ACTIVE_SCHEMATIC"
+            ):
+                self._write_operation_error(
+                    request,
+                    http_status=409,
+                    code="NO_ACTIVE_SCHEMATIC",
+                    layer="ads",
+                    message="The ADS session does not identify one active schematic.",
+                    received_at=received_at,
+                    started_mono=started_mono,
+                    execution_state="completed",
+                )
+                return
+            self._write_operation_error(
+                request,
+                http_status=500,
+                code="INTERNAL_ERROR",
+                layer="server",
+                message="The read-only handler returned an unknown failure result.",
+                received_at=received_at,
+                started_mono=started_mono,
+                execution_state="completed",
+            )
+            return
         if not isinstance(outcome.value, Mapping):
             self._write_operation_error(
                 request,

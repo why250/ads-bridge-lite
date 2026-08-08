@@ -377,7 +377,8 @@ data schema：
     "library": "MyLibrary",
     "cell": "BJT",
     "view": "schematic",
-    "lcv_name": "MyLibrary:BJT:schematic"
+    "lcv_name": "MyLibrary:BJT:schematic",
+    "selection": "current_window"
   },
   "counts": {
     "instances": 12,
@@ -412,6 +413,11 @@ data schema：
   }
 }
 ```
+
+`selection` 说明只读目标如何确定：当前 design window 为 schematic 时是
+`current_window`；ADS Python Console 占据 current window、且会话中恰好只有一个已打开的
+schematic window 时是 `only_open_schematic`。该兼容分支只枚举窗口，不切换 GUI、不打开设计；
+零个或多个已打开 schematic 均返回 `NO_ACTIVE_SCHEMATIC`，避免猜测目标。
 
 如果 ADS 2025 public API 无法提供示例中的非关键派生字段，字段值可以为 `null`，但字段
 不能静默省略。`counts` 表示完整集合大小，数组表示受上限约束的摘要。

@@ -121,10 +121,30 @@ def _bounded_text(value: Any) -> str | None:
         return None
 
 
-def _active_schematic_design(app_module: Any, db_module: Any, pde_module: Any) -> Any:
+def _schematic_window(app_module: Any) -> tuple[Any, str]:
     window = app_module.current_window()
-    if window is None or int(window.window_type) != 1:
+    if window is not None and int(window.window_type) == 1:
+        return window, "current_window"
+
+    find_windows = getattr(app_module, "find_windows_by_type", None)
+    if not callable(find_windows):
         raise NoActiveSchematicError("the current window is not a schematic")
+    schematic_windows = [
+        candidate
+        for candidate in list(find_windows(1))
+        if int(candidate.window_type) == 1
+    ]
+    if len(schematic_windows) != 1:
+        raise NoActiveSchematicError(
+            "the ADS session does not identify exactly one open schematic"
+        )
+    return schematic_windows[0], "only_open_schematic"
+
+
+def _active_schematic_design(
+    app_module: Any, db_module: Any, pde_module: Any
+) -> tuple[Any, str]:
+    window, selection = _schematic_window(app_module)
     try:
         design_impl = pde_module.get_design_from_window(window._impl)
     except Exception as exc:
@@ -133,7 +153,7 @@ def _active_schematic_design(app_module: Any, db_module: Any, pde_module: Any) -
         ) from exc
     if not bool(design_impl.is_schematic):
         raise NoActiveSchematicError("the current design is not a schematic")
-    return db_module.Design._from_impl(design_impl)
+    return db_module.Design._from_impl(design_impl), selection
 
 
 def _schematic_snapshot(
@@ -148,7 +168,7 @@ def _schematic_snapshot(
     workspace = _workspace_identity(de_module)
     if workspace is None:
         raise NoActiveSchematicError("there is no active workspace")
-    design = _active_schematic_design(app_module, db_module, pde_module)
+    design, selection = _active_schematic_design(app_module, db_module, pde_module)
     lcv_name = str(design.design_name)
     parts = lcv_name.split(":", 2)
     if len(parts) != 3:
@@ -199,6 +219,7 @@ def _schematic_snapshot(
             "cell": parts[1],
             "view": parts[2],
             "lcv_name": lcv_name,
+            "selection": selection,
         },
         "counts": {
             "instances": len(instance_rows),
@@ -232,12 +253,21 @@ def _read_ads_session() -> dict[str, Any]:
     return _session_snapshot(de, app, _pde_app)
 
 
-def _read_active_schematic(payload: Mapping[str, Any]) -> dict[str, Any]:
+def _read_active_schematic(
+    payload: Mapping[str, Any],
+) -> dict[str, Any] | server.OperationFailure:
     import _pde_app
     from keysight.ads import de
     from keysight.ads.de import app, db_uu
 
-    return _schematic_snapshot(de, app, db_uu, _pde_app, payload)
+    try:
+        return _schematic_snapshot(de, app, db_uu, _pde_app, payload)
+    except NoActiveSchematicError:
+        # ADS 2025 live probing showed that even a caught exception raised by a
+        # GUI callback can leave embedded-Python background threads waiting for
+        # the GIL.  Return a typed internal value and map it outside the GUI
+        # callback instead.
+        return server.OperationFailure(code="NO_ACTIVE_SCHEMATIC")
 
 
 def start_ads_bridge(*, port: int, token: str) -> dict[str, Any]:

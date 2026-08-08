@@ -14,9 +14,9 @@ The module currently proves:
 - an isolated `_pde_app.ui.execute_in_main_thread()` adapter with a bounded FIFO, result mailbox,
   structured exception boundary, deadline semantics, and exactly one in-flight GUI callback.
 
-`capabilities` remains the only successful RPC until a later task connects fixed read-only handlers
-to the dispatcher. The dispatcher is tested directly in M0-03 so no hidden test operation is added to
-the public RPC whitelist.
+The completed M0 runtime connects `health`, `session.inspect`, and
+`schematic.inspect_active` to the dispatcher; `capabilities` remains non-dispatched. No hidden test
+operation is added to the public RPC whitelist.
 
 ## Temporary ADS Python Console load
 
@@ -142,3 +142,21 @@ token internally over encrypted SSH stdio, creates the loopback-only tunnel, cal
 and `health`, prints their non-secret structured evidence, and closes its local tunnel. It does not
 type into the ADS Console and does not access a design beyond the health operation's active workspace
 identity.
+
+## M0-06/M0-07 final live probes
+
+`live_ads_readonly.py` calls the fixed session and schematic reads. The schematic result is sorted,
+bounded per section, and contains no reusable ADS object handle. When the Python Console occupies
+`current_window()`, the runtime uses the documented `app.find_windows_by_type(1)` read and selects a
+target only if exactly one schematic is open; it never switches or opens a window.
+
+`live_ads_resilience.py` verifies authentication failure, target mismatch, invalid payload, bounded
+deadline behavior, recovery, and four concurrent callers. The strict `M0Client` intentionally rejects
+the M0 spike's incomplete request identity on pre-dispatch validation errors, so the live probe uses a
+separate bounded raw-HTTP helper only for those two expected policy errors. This server defect is
+recorded for M1 and the production client is not weakened.
+
+The final verified ADS runtime is
+`/home/userone/ads-bridge-lite-m0-final-20260808-161722`. Its use remains a manual, disposable M0
+bootstrap. The production path and the observed embedded-Python scheduling risk are documented in
+[`../../docs/m0-results-and-dispatcher-decision.zh-CN.md`](../../docs/m0-results-and-dispatcher-decision.zh-CN.md).

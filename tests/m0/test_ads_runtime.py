@@ -7,7 +7,11 @@ from unittest import mock
 from spikes.m0 import ads_bridge_m0_server as bridge
 from spikes.m0 import ads_runtime
 from spikes.m0.m0_client import M0Client
-from spikes.m0.main_thread_dispatcher import DispatchOutcome, DispatcherTaskError
+from spikes.m0.main_thread_dispatcher import (
+    DispatchOutcome,
+    DispatcherDeadlineExceededError,
+    DispatcherTaskError,
+)
 
 
 def _free_loopback_port() -> int:
@@ -169,6 +173,7 @@ class AdsRuntimeSnapshotTests(unittest.TestCase):
         )
 
         self.assertEqual("Example_lib:Top:schematic", snapshot["target"]["lcv_name"])
+        self.assertEqual("current_window", snapshot["target"]["selection"])
         self.assertEqual(
             {"instances": 2, "nets": 2, "parameters": 3}, snapshot["counts"]
         )
@@ -193,6 +198,49 @@ class AdsRuntimeSnapshotTests(unittest.TestCase):
         with self.assertRaises(ads_runtime.NoActiveSchematicError):
             ads_runtime._active_schematic_design(
                 MainWindowApp(), _DbModule(), _PdeModule()
+            )
+
+    def test_schematic_snapshot_uses_only_open_schematic_when_console_is_current(self) -> None:
+        class MainWindow:
+            window_type = 0
+
+        class ConsoleAwareApp:
+            @staticmethod
+            def current_window() -> MainWindow:
+                return MainWindow()
+
+            @staticmethod
+            def find_windows_by_type(window_type: int) -> list[_Window]:
+                self.assertEqual(1, window_type)
+                return [_Window()]
+
+        snapshot = ads_runtime._schematic_snapshot(
+            _DeModule(),
+            ConsoleAwareApp(),
+            _DbModule(),
+            _PdeModule(),
+            {"max_items_per_section": 10, "include_parameter_values": True},
+        )
+
+        self.assertEqual("only_open_schematic", snapshot["target"]["selection"])
+        self.assertEqual("Example_lib:Top:schematic", snapshot["target"]["lcv_name"])
+
+    def test_active_schematic_rejects_ambiguous_open_schematics(self) -> None:
+        class MainWindow:
+            window_type = 0
+
+        class AmbiguousApp:
+            @staticmethod
+            def current_window() -> MainWindow:
+                return MainWindow()
+
+            @staticmethod
+            def find_windows_by_type(window_type: int) -> list[_Window]:
+                return [_Window(), _Window()]
+
+        with self.assertRaises(ads_runtime.NoActiveSchematicError):
+            ads_runtime._active_schematic_design(
+                AmbiguousApp(), _DbModule(), _PdeModule()
             )
 
 
@@ -382,6 +430,55 @@ class HealthRpcTests(unittest.TestCase):
         self.assertEqual(409, response.http_status)
         self.assertFalse(response.ok)
         self.assertEqual("NO_ACTIVE_SCHEMATIC", response.envelope["error"]["code"])
+
+    def test_non_raising_domain_failure_has_stable_error(self) -> None:
+        bridge.start_server(
+            port=self.port,
+            token=self.token,
+            dispatcher=self.dispatcher,  # type: ignore[arg-type]
+            health_handler=lambda: {},
+            schematic_handler=lambda payload: bridge.OperationFailure(
+                code="NO_ACTIVE_SCHEMATIC"
+            ),
+        )
+        response = M0Client(port=self.port, token=self.token).call(
+            "schematic.inspect_active",
+            payload={
+                "max_items_per_section": 10,
+                "include_parameter_values": True,
+            },
+        )
+
+        self.assertEqual(409, response.http_status)
+        self.assertEqual("NO_ACTIVE_SCHEMATIC", response.envelope["error"]["code"])
+        self.assertEqual("completed", response.envelope["meta"]["execution_state"])
+
+    def test_running_deadline_has_stable_completion_unknown_error(self) -> None:
+        class DeadlineDispatcher(_ImmediateDispatcher):
+            def dispatch(self, callback: object, *, deadline_ms: int) -> DispatchOutcome:
+                raise DispatcherDeadlineExceededError(
+                    phase="running",
+                    execution_state="completion_unknown",
+                )
+
+        bridge.start_server(
+            port=self.port,
+            token=self.token,
+            dispatcher=DeadlineDispatcher(),  # type: ignore[arg-type]
+            health_handler=lambda: {},
+            session_handler=lambda: {},
+        )
+        response = M0Client(port=self.port, token=self.token).call(
+            "session.inspect",
+            deadline_ms=100,
+        )
+
+        self.assertEqual(408, response.http_status)
+        self.assertEqual("DEADLINE_EXCEEDED", response.envelope["error"]["code"])
+        self.assertEqual("dispatcher", response.envelope["error"]["layer"])
+        self.assertEqual(
+            "completion_unknown", response.envelope["meta"]["execution_state"]
+        )
 
 
 if __name__ == "__main__":

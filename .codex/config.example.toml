@@ -1,0 +1,11 @@
+# Copy the relevant entries into .codex/config.toml and replace every placeholder
+# with an absolute path that exists on the new local computer. Do not copy the old
+# computer's drive/user path. Keep each MCP in its own virtual environment.
+
+[mcp_servers.ads-help-local]
+command = "D:\\path\\to\\ADS2025_help\\.venv\\Scripts\\python.exe"
+args = ["D:\\path\\to\\ADS2025_help\\mcp_server\\server.py"]
+
+[mcp_servers.virtuoso-ic25]
+command = "D:\\path\\to\\virtuoso_help\\.venv\\Scripts\\python.exe"
+args = ["D:\\path\\to\\virtuoso_help\\virtuoso_mcp_server.py"]
