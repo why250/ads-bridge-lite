@@ -1,0 +1,7 @@
+[mcp_servers.ads-help-local]
+command = "D:\\Users\\Documents\\GitHub\\ADS2025_help\\.venv\\Scripts\\python.exe"
+args = ["D:\\Users\\Documents\\GitHub\\ADS2025_help\\mcp_server\\server.py"]
+
+[mcp_servers.virtuoso-ic25]
+command = "D:\\Users\\Documents\\GitHub\\virtuoso_help\\.venv\\Scripts\\python.exe"
+args = ["D:\\Users\\Documents\\GitHub\\virtuoso_help\\mcp_server\\server.py"]
