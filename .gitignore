@@ -34,3 +34,6 @@ Thumbs.db
 Desktop.ini
 *.swp
 *~
+
+.codex/
+prompt/

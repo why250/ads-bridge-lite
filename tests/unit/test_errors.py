@@ -1,0 +1,63 @@
+"""Unit tests for stable bridge error classification and safety."""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+SOURCE_ROOT = Path(__file__).resolve().parents[2] / "src"
+if str(SOURCE_ROOT) not in sys.path:
+    sys.path.insert(0, str(SOURCE_ROOT))
+
+from ads_bridge.errors import (  # noqa: E402
+    MAX_ERROR_MESSAGE_CODEPOINTS,
+    BridgeError,
+    ErrorCategory,
+    ErrorLayer,
+    classify_error,
+)
+
+
+class BridgeErrorTests(unittest.TestCase):
+    """Verify classification defaults, safe details, and JSON round trips."""
+
+    def test_known_and_unknown_codes_have_stable_fail_closed_classification(self) -> None:
+        self.assertIs(classify_error("INVALID_REQUEST").category, ErrorCategory.INPUT)
+        self.assertIs(classify_error("UNAUTHORIZED").category, ErrorCategory.AUTHENTICATION)
+        self.assertIs(classify_error("QUEUE_FULL").category, ErrorCategory.CAPACITY)
+        self.assertIs(classify_error("FUTURE_UNKNOWN_CODE").category, ErrorCategory.INTERNAL)
+        self.assertFalse(classify_error("FUTURE_UNKNOWN_CODE").retryable)
+
+    def test_error_factory_round_trips_and_allows_context_override(self) -> None:
+        error = BridgeError.from_code(
+            "DEADLINE_EXCEEDED",
+            "request deadline expired before execution",
+            layer=ErrorLayer.DISPATCHER,
+            retryable=False,
+            details={"phase": "running"},
+        )
+
+        self.assertIs(error.category, ErrorCategory.TIMEOUT)
+        self.assertEqual(error.http_status, 408)
+        self.assertEqual(BridgeError.from_dict(error.to_dict()), error)
+        self.assertIs(error.layer, ErrorLayer.DISPATCHER)
+
+    def test_factory_bounds_message_and_details_are_defensively_copied(self) -> None:
+        details = {"phase": "queue"}
+        error = BridgeError.from_code("QUEUE_FULL", "x" * 3_000, details=details)
+        details["phase"] = "changed"
+
+        self.assertEqual(len(error.message), MAX_ERROR_MESSAGE_CODEPOINTS)
+        self.assertEqual(error.details, {"phase": "queue"})
+        self.assertTrue(error.retryable)
+
+    def test_sensitive_or_non_json_details_are_rejected(self) -> None:
+        with self.assertRaisesRegex(ValueError, "forbidden sensitive"):
+            BridgeError.from_code("INTERNAL_ERROR", "safe", details={"traceback": "hidden"})
+        with self.assertRaisesRegex(ValueError, "non-finite"):
+            BridgeError.from_code("INTERNAL_ERROR", "safe", details={"value": float("nan")})
+
+
+if __name__ == "__main__":
+    unittest.main()
