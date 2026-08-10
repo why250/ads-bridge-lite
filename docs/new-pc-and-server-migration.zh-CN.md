@@ -36,10 +36,15 @@ probe，并把结果写入 `PLAN.md`。
 
 | 变量 | 含义 | 是否秘密 |
 | --- | --- | --- |
+| `ADS_BRIDGE_CONFIG` | 可选的本地配置文件路径 | 可能敏感 |
+| `ADS_BRIDGE_PROFILE` | 可选的大小写敏感 profile 名 | 否 |
 | `ADS_BRIDGE_SSH_TARGET` | 新服务器的 SSH alias | 否 |
 | `ADS_BRIDGE_REMOTE_USER` | 运行 ADS GUI 的远端用户 | 否 |
+| `ADS_BRIDGE_JUMP_HOST` | 可选 SSH jump host alias | 否 |
+| `ADS_BRIDGE_JUMP_USER` | 可选 jump host 用户 | 否 |
 | `ADS_BRIDGE_REMOTE_ROOT` | 未来 bridge 的用户私有目录 | 否 |
-| `ADS_BRIDGE_REMOTE_PORT` | 远端 loopback listener 端口 | 否 |
+| `ADS_BRIDGE_REMOTE_SOCKET` | 正式 lifecycle 使用的 ADS-local Unix socket | 否 |
+| `ADS_BRIDGE_REMOTE_PORT` | 仅兼容旧 M0 的远端 loopback listener 端口 | 否 |
 | `ADS_BRIDGE_LOCAL_PORT` | 本地 forwarding 端口 | 否 |
 | `ADS_BRIDGE_REMOTE_TOKEN_FILE` | 新服务器 token 文件路径 | 路径否、内容是 |
 | `ADS_INSTALL_ROOT` | ADS 2025 安装根目录 | 否 |
@@ -47,7 +52,17 @@ probe，并把结果写入 `PLAN.md`。
 | `ADS_HELP_REPO` | 新电脑 ADS Help MCP 仓库路径 | 否 |
 | `VIRTUOSO_HELP_REPO` | 新电脑 Virtuoso Help MCP 仓库路径 | 否 |
 
-这些变量目前是迁移盘点表，不是 M0 runtime 的自动配置接口。M2 才实现正式 profile loader。
+M2-01 已将 bridge 相关变量实现为正式、无副作用的 profile loader。上表中的字段默认属于无后缀 profile；
+命名 profile 必须给每个字段增加大小写精确的 `_<profile>` 后缀，并可用 `ADS_BRIDGE_PROFILE` 选择。例如
+`IC_Server` 读取 `ADS_BRIDGE_SSH_TARGET_IC_Server`，不会回退到 `_IC_SERVER` 或无后缀值。新增的可选字段
+`ADS_BRIDGE_JUMP_HOST`、`ADS_BRIDGE_JUMP_USER` 和 `ADS_BRIDGE_REMOTE_SOCKET` 分别承接 jump host 和当前
+ADS-local Unix socket。M2 lifecycle 的 `start/status/stop` 要求 remote socket 与 local port；remote port 只为
+旧 M0 TCP endpoint 保留。`ADS_HELP_REPO`、`VIRTUOSO_HELP_REPO` 仍只是 Help MCP 迁移盘点输入。
+
+`config/migration-values.local.env` 不是默认发现文件名：调用 `load_profile(config_path=...)` 或设置
+`ADS_BRIDGE_CONFIG` 才会读取它。自动发现依次检查显式路径、`ADS_BRIDGE_CONFIG`、从当前目录向上的相关
+`.env` 和 `~/.ads-bridge/.env`；进程环境字段优先于文件字段，但解析不会修改 `os.environ`。Windows 的环境
+变量名本身不区分大小写，命名 profile 的字段集应放在 `.env` 中，以保留后缀大小写语义。
 
 ## 4. 阶段 A：冻结旧环境
 
@@ -104,7 +119,9 @@ tag 指向同一 commit。提交和推送属于仓库发布动作，应由有权
 - Git；
 - PowerShell 7（Windows 推荐）或能够等价执行命令的 shell；
 - Python 3.11 和/或 3.13；
-- OpenSSH client 与专用 SSH key；
+- OpenSSH client 与专用 SSH key；若需要 M2 ControlMaster，必须确认客户端实际支持 Unix socket multiplexing，
+  不能只看 `ssh -G` 是否接受选项。Win32 OpenSSH 10.0p2 截至 2026-08-09 仍不支持，Windows 可显式选择
+  Git for Windows 的 `usr/bin/ssh.exe` 或其他经过批准、实测可用的兼容客户端；
 - Codex 及 ADS/Virtuoso Help MCP（继续进行研发时需要）。
 
 记录每项的实际版本。不要假定新电脑与旧电脑的盘符、用户名或仓库父目录相同。
@@ -156,6 +173,13 @@ ssh -o BatchMode=yes -o ConnectTimeout=15 ads-server-new "printf 'connected\n'"
 ```
 
 不要在仓库脚本中继续硬编码这个 alias；M2 profile 会承接它。
+
+### B6. 冻结文件传输通道
+
+`IC_Server_Local` 是 M0 历史 alias，不应复制到新环境或在不可达时自动回退。当前环境使用大小写精确的
+`IC_Server` profile，直接 SSH/SCP 已获维护者批准；正式 release 仍必须走 `DeploymentManager`，不得用 SCP
+覆盖内容寻址部署目录。新环境在上传任何文件前必须阅读并执行
+[M2 文件传输策略](m2-file-transfer-policy.zh-CN.md)中的 alias、完整性、权限、ownership、失败保留和精确清理门。
 
 ## 6. 阶段 C：准备新 ADS 服务器
 

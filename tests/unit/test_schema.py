@@ -14,6 +14,7 @@ if str(SOURCE_ROOT) not in sys.path:
 from ads_bridge.schema import (  # noqa: E402
     BooleanSchema,
     IntegerSchema,
+    NullableSchema,
     ObjectSchema,
     SchemaValidationError,
     StringFormat,
@@ -63,6 +64,16 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(set(schema.properties), {"enabled"})
         with self.assertRaises(TypeError):
             schema.properties["other"] = BooleanSchema()  # type: ignore[index]
+
+    def test_nullable_schema_accepts_only_null_or_its_nested_schema(self) -> None:
+        schema = NullableSchema(StringSchema(4))
+
+        schema.validate(None, path="payload.value")
+        schema.validate("text", path="payload.value")
+        with self.assertRaises(SchemaValidationError):
+            schema.validate(1, path="payload.value")
+        with self.assertRaises(TypeError):
+            NullableSchema(object())  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":

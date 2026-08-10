@@ -60,6 +60,31 @@ class ReportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "timezone"):
             self._health_report(started_at="2026-08-08T13:42:38")
 
+    def test_health_runtime_identity_is_exact_optional_and_round_trips(self) -> None:
+        report = self._health_report(
+            runtime_loader_version="1",
+            runtime_release_sha256="a" * 64,
+            runtime_profile_scope="lab-0123456789ab",
+            runtime_client_id="client-a",
+            runtime_generation=3,
+        )
+
+        self.assertEqual(HealthReport.from_dict(report.to_dict()), report)
+        runtime_value = report.to_dict()["runtime"]
+        self.assertIsInstance(runtime_value, dict)
+        assert isinstance(runtime_value, dict)
+        self.assertEqual(runtime_value["release_sha256"], "a" * 64)
+        with self.assertRaisesRegex(ValueError, "wholly present"):
+            self._health_report(runtime_loader_version="1")
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            self._health_report(
+                runtime_loader_version="1",
+                runtime_release_sha256="A" * 64,
+                runtime_profile_scope="lab-0123456789ab",
+                runtime_client_id="client-a",
+                runtime_generation=1,
+            )
+
     def test_capability_report_is_derived_from_fixed_registry(self) -> None:
         dispatcher = DispatcherCapability(
             available=True,
@@ -79,8 +104,13 @@ class ReportTests(unittest.TestCase):
             {
                 "health": True,
                 "capabilities": True,
+                "runtime.status": False,
+                "runtime.activate": False,
+                "runtime.rollback": False,
                 "session.inspect": True,
+                "catalog.list": False,
                 "schematic.inspect_active": False,
+                "schematic.inspect": False,
             },
         )
         self.assertFalse(report.security.raw_python)

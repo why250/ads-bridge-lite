@@ -37,3 +37,5 @@ Desktop.ini
 
 .codex/
 prompt/
+
+.venv-tools/

@@ -67,6 +67,7 @@ class StringFormat(StrEnum):
 
     PLAIN = "plain"
     CANONICAL_UUID = "canonical_uuid"
+    SHA256 = "sha256"
 
 
 @dataclass(frozen=True)
@@ -96,6 +97,28 @@ class StringSchema:
                 raise SchemaValidationError(path, "must be a canonical lowercase UUID.") from None
             if str(parsed) != value:
                 raise SchemaValidationError(path, "must be a canonical lowercase UUID.")
+        elif self.format is StringFormat.SHA256:
+            if len(value) != 64 or any(character not in "0123456789abcdef" for character in value):
+                raise SchemaValidationError(path, "must be a lowercase SHA-256 digest.")
+
+
+@dataclass(frozen=True)
+class NullableSchema:
+    """Schema accepting JSON null or one nested value schema."""
+
+    value_schema: ValueSchema
+
+    def __post_init__(self) -> None:
+        """Require one usable nested schema."""
+
+        if not callable(getattr(self.value_schema, "validate", None)):
+            raise TypeError("nullable value_schema must implement validate")
+
+    def validate(self, value: object, *, path: str) -> None:
+        """Accept null or delegate to the nested schema."""
+
+        if value is not None:
+            self.value_schema.validate(value, path=path)
 
 
 @dataclass(frozen=True)
@@ -150,6 +173,7 @@ __all__ = [
     "BooleanSchema",
     "EMPTY_OBJECT_SCHEMA",
     "IntegerSchema",
+    "NullableSchema",
     "ObjectSchema",
     "SchemaValidationError",
     "StringFormat",

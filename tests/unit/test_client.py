@@ -17,7 +17,12 @@ if str(SOURCE_ROOT) not in sys.path:
 
 import ads_bridge.client as client_module  # noqa: E402
 from ads_bridge._json import JSONValue  # noqa: E402
-from ads_bridge.client import AdsClient, EndpointUnavailableError, ResponseProtocolError  # noqa: E402
+from ads_bridge.client import (  # noqa: E402
+    AdsClient,
+    EndpointUnavailableError,
+    ForwardedAdsClient,
+    ResponseProtocolError,
+)
 from ads_bridge.errors import BridgeError  # noqa: E402
 from ads_bridge.protocol import ProtocolError, decode_request  # noqa: E402
 from ads_bridge.results import ExecutionResult, ExecutionState, encode_result  # noqa: E402
@@ -233,6 +238,36 @@ class AdsClientTests(unittest.TestCase):
         ):
             client.call("raw.python")
         endpoint_validation.assert_not_called()
+
+    def test_forwarded_client_is_loopback_only_and_uses_the_same_strict_protocol(self) -> None:
+        fake_socket = _FakeSocket(self._success_response)
+        client = ForwardedAdsClient(48766, timeout_seconds=4)
+        with mock.patch("ads_bridge.client.socket.create_connection", return_value=fake_socket) as connect:
+            result = client.call("health")
+
+        self.assertTrue(result.ok)
+        self.assertEqual(client.local_endpoint, ("127.0.0.1", 48766))
+        self.assertEqual(client.timeout_seconds, 4.0)
+        connect.assert_called_once_with(("127.0.0.1", 48766), timeout=4.0)
+        self.assertEqual(fake_socket.timeout, 4.0)
+
+        for local_port in (0, 65536, True):
+            with self.subTest(local_port=local_port), self.assertRaises(ValueError):
+                ForwardedAdsClient(local_port)
+
+    def test_forwarded_client_redacts_loopback_connection_failure(self) -> None:
+        client = ForwardedAdsClient(48766)
+        with (
+            mock.patch(
+                "ads_bridge.client.socket.create_connection",
+                side_effect=OSError("sensitive local process details"),
+            ),
+            self.assertRaises(EndpointUnavailableError) as caught,
+        ):
+            client.call("health")
+
+        self.assertEqual(str(caught.exception), "ADS forwarded endpoint is unavailable or stale")
+        self.assertNotIn("sensitive", str(caught.exception))
 
     def test_payload_and_deadline_validation_happen_before_endpoint_access(self) -> None:
         client = AdsClient.local("/runtime/endpoint.sock")

@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import Final, TypeAlias
 
-from ads_bridge._json import JSONValue
+from ads_bridge._json import JSONValue, copy_json_object
 from ads_bridge.errors import BridgeError, ErrorLayer
 from ads_bridge.operations import DEFAULT_OPERATION_REGISTRY, OperationRegistry
 from ads_bridge.protocol import RequestEnvelope
@@ -32,15 +32,11 @@ class MainThreadDispatcher:
         registry: OperationRegistry = DEFAULT_OPERATION_REGISTRY,
         gui_thread_id: int | None = None,
         monotonic: Callable[[], float] = time.monotonic,
+        runtime_identity: Mapping[str, JSONValue] | None = None,
     ) -> None:
         """Capture the GUI thread and freeze the installed handler mapping."""
 
-        installed = dict(handlers)
-        unknown = set(installed).difference(registry)
-        if unknown:
-            raise ValueError("dispatcher handlers contain operations outside the fixed registry")
-        if any(not callable(handler) for handler in installed.values()):
-            raise TypeError("dispatcher handlers must be callable")
+        installed = self._validated_handlers(handlers, registry)
         actual_thread_id = threading.get_ident() if gui_thread_id is None else gui_thread_id
         if type(actual_thread_id) is not int or actual_thread_id <= 0:
             raise ValueError("dispatcher gui_thread_id must be a positive integer")
@@ -54,6 +50,7 @@ class MainThreadDispatcher:
         self._active_handlers = 0
         self._max_active_handlers = 0
         self._request_count = 0
+        self._runtime_identity = self._validated_runtime_identity(runtime_identity)
 
     @property
     def gui_thread_id(self) -> int:
@@ -67,10 +64,43 @@ class MainThreadDispatcher:
 
         return tuple(self._handlers)
 
+    @property
+    def registry(self) -> OperationRegistry:
+        """Return the fixed registry used for protocol validation."""
+
+        return self._registry
+
+    @property
+    def active_handlers(self) -> int:
+        """Return the current GUI handler count for controlled quiescence."""
+
+        return self._active_handlers
+
+    def replace_handlers(
+        self,
+        handlers: Mapping[str, OperationHandler],
+        *,
+        runtime_identity: Mapping[str, JSONValue] | None,
+        from_current_handler: bool = False,
+    ) -> None:
+        """Atomically replace a validated mapping on the captured GUI thread."""
+
+        if type(from_current_handler) is not bool:
+            raise TypeError("from_current_handler must be a boolean")
+        if threading.get_ident() != self._gui_thread_id:
+            raise RuntimeError("dispatcher handlers can only be replaced on the captured GUI thread")
+        expected_active = 1 if from_current_handler else 0
+        if self._active_handlers != expected_active:
+            raise RuntimeError("dispatcher is not quiescent for handler replacement")
+        installed = self._validated_handlers(handlers, self._registry)
+        identity = self._validated_runtime_identity(runtime_identity)
+        self._handlers = MappingProxyType(installed)
+        self._runtime_identity = identity
+
     def probe(self) -> dict[str, JSONValue]:
         """Return non-secret dispatcher identity, limits, and counters."""
 
-        return {
+        report: dict[str, JSONValue] = {
             "available": True,
             "backend": "Qt.QueuedConnection+MainThreadDispatcher",
             "gui_thread_id": self._gui_thread_id,
@@ -82,6 +112,9 @@ class MainThreadDispatcher:
             "request_count": self._request_count,
             "gui_concurrency": 1,
         }
+        if self._runtime_identity is not None:
+            report["runtime"] = dict(self._runtime_identity)
+        return report
 
     def dispatch(self, request: RequestEnvelope, *, received_at: float) -> ExecutionResult:
         """Execute one validated request or return a typed pre-dispatch failure."""
@@ -229,7 +262,7 @@ class MainThreadDispatcher:
         )
 
     def _metadata(self, queue_ms: int, execution_ms: int, total_ms: int) -> dict[str, JSONValue]:
-        return {
+        metadata: dict[str, JSONValue] = {
             "timing_ms": {"queue": queue_ms, "execution": execution_ms, "total": total_ms},
             "gui_thread_id": self._gui_thread_id,
             "slot_thread_id": threading.get_ident(),
@@ -237,6 +270,31 @@ class MainThreadDispatcher:
             "max_active_handlers": self._max_active_handlers,
             "gui_concurrency": 1,
         }
+        if self._runtime_identity is not None:
+            metadata["runtime"] = dict(self._runtime_identity)
+        return metadata
+
+    @staticmethod
+    def _validated_handlers(
+        handlers: Mapping[str, OperationHandler], registry: OperationRegistry
+    ) -> dict[str, OperationHandler]:
+        if not isinstance(registry, OperationRegistry):
+            raise TypeError("dispatcher registry must be an OperationRegistry")
+        installed = dict(handlers)
+        if set(installed).difference(registry):
+            raise ValueError("dispatcher handlers contain operations outside the fixed registry")
+        if any(not callable(handler) for handler in installed.values()):
+            raise TypeError("dispatcher handlers must be callable")
+        return installed
+
+    @staticmethod
+    def _validated_runtime_identity(
+        value: Mapping[str, JSONValue] | None,
+    ) -> Mapping[str, JSONValue] | None:
+        if value is None:
+            return None
+        copied = copy_json_object(value, path="runtime_identity", max_nesting=3, max_string_codepoints=256)
+        return MappingProxyType(copied)
 
 
 __all__ = ["MainThreadDispatcher", "OperationHandler"]

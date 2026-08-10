@@ -136,6 +136,39 @@ class MainThreadDispatcherTests(unittest.TestCase):
         self.assertEqual(self._error(nested).code, "REQUEST_IN_PROGRESS")
         self.assertEqual(dispatcher_with_handler.probe()["max_active_handlers"], 1)
 
+    def test_runtime_handler_swap_is_gui_thread_quiescent_and_updates_identity(self) -> None:
+        dispatcher: MainThreadDispatcher
+
+        def activate(_request: RequestEnvelope) -> dict[str, JSONValue]:
+            dispatcher.replace_handlers(
+                {"health": lambda request: {"release": "b", "operation": request.operation}},
+                runtime_identity={"release_sha256": "b" * 64, "generation": 2},
+                from_current_handler=True,
+            )
+            return {"changed": True}
+
+        dispatcher = MainThreadDispatcher(
+            {"runtime.activate": activate},
+            monotonic=_Clock(),
+            runtime_identity={"release_sha256": "a" * 64, "generation": 1},
+        )
+        activation_request, _ = encode_request(
+            "runtime.activate",
+            payload={"release_sha256": "b" * 64, "expected_current_release": "a" * 64},
+        )
+        activated = dispatcher.dispatch(activation_request, received_at=0.0)
+        self.assertTrue(activated.ok)
+        self.assertEqual(activated.metadata["runtime"], {"release_sha256": "b" * 64, "generation": 2})
+        health = dispatcher.dispatch(self._request(), received_at=0.0)
+        self.assertEqual(self._data(health)["release"], "b")
+        self.assertEqual(dispatcher.probe()["runtime"], {"release_sha256": "b" * 64, "generation": 2})
+
+        with self.assertRaisesRegex(ValueError, "outside the fixed registry"):
+            dispatcher.replace_handlers(
+                {"raw.python": lambda request: {}},
+                runtime_identity=None,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

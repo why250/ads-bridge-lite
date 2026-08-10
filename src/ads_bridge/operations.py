@@ -9,7 +9,16 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Final
 
-from ads_bridge.schema import EMPTY_OBJECT_SCHEMA, BooleanSchema, IntegerSchema, ObjectSchema, ValueSchema
+from ads_bridge.schema import (
+    EMPTY_OBJECT_SCHEMA,
+    BooleanSchema,
+    IntegerSchema,
+    NullableSchema,
+    ObjectSchema,
+    StringFormat,
+    StringSchema,
+    ValueSchema,
+)
 
 MIN_DEADLINE_MS: Final = 100
 MAX_DEADLINE_MS: Final = 30_000
@@ -101,11 +110,61 @@ _SCHEMATIC_INSPECT_SCHEMA = ObjectSchema(
     }
 )
 
+_REFERENCE_SCHEMA = ObjectSchema(
+    properties={
+        "workspace_path": StringSchema(4_096),
+        "library": NullableSchema(StringSchema(512)),
+        "cell": NullableSchema(StringSchema(512)),
+        "view": NullableSchema(StringSchema(512)),
+    }
+)
+_CATALOG_FILTER_SCHEMA = ObjectSchema(
+    properties={
+        "name_prefix": NullableSchema(StringSchema(512)),
+        "view_type_name": NullableSchema(StringSchema(512)),
+    }
+)
+_SCHEMATIC_FILTER_SCHEMA = ObjectSchema(
+    properties={
+        "instance_prefix": NullableSchema(StringSchema(512)),
+        "net_prefix": NullableSchema(StringSchema(512)),
+        "pin_id_prefix": NullableSchema(StringSchema(512)),
+        "parameter_name_prefix": NullableSchema(StringSchema(512)),
+    }
+)
+_CATALOG_LIST_SCHEMA = ObjectSchema(
+    properties={
+        "scope": _REFERENCE_SCHEMA,
+        "filter": _CATALOG_FILTER_SCHEMA,
+        "max_items": IntegerSchema(1, MAX_SCHEMATIC_ITEMS),
+        "cursor": NullableSchema(StringSchema(4_096)),
+    }
+)
+_SCHEMATIC_PAGE_SCHEMA = ObjectSchema(
+    properties={
+        "target": NullableSchema(_REFERENCE_SCHEMA),
+        "include_parameter_values": BooleanSchema(),
+        "filter": _SCHEMATIC_FILTER_SCHEMA,
+        "max_items_per_section": IntegerSchema(1, MAX_SCHEMATIC_ITEMS),
+        "cursor": NullableSchema(StringSchema(4_096)),
+    }
+)
+_RUNTIME_ACTIVATE_SCHEMA = ObjectSchema(
+    properties={
+        "release_sha256": StringSchema(64, StringFormat.SHA256),
+        "expected_current_release": StringSchema(64, StringFormat.SHA256),
+    }
+)
+
 DEFAULT_OPERATION_REGISTRY = OperationRegistry(
     (
         OperationSpec("health", RiskLevel.READ, 3_000, True, EMPTY_OBJECT_SCHEMA),
         OperationSpec("capabilities", RiskLevel.READ, 3_000, False, EMPTY_OBJECT_SCHEMA),
+        OperationSpec("runtime.status", RiskLevel.READ, 3_000, True, EMPTY_OBJECT_SCHEMA),
+        OperationSpec("runtime.activate", RiskLevel.RUN, 30_000, True, _RUNTIME_ACTIVATE_SCHEMA),
+        OperationSpec("runtime.rollback", RiskLevel.RUN, 30_000, True, _RUNTIME_ACTIVATE_SCHEMA),
         OperationSpec("session.inspect", RiskLevel.READ, 5_000, True, EMPTY_OBJECT_SCHEMA),
+        OperationSpec("catalog.list", RiskLevel.READ, 10_000, True, _CATALOG_LIST_SCHEMA),
         OperationSpec(
             "schematic.inspect_active",
             RiskLevel.READ,
@@ -113,6 +172,7 @@ DEFAULT_OPERATION_REGISTRY = OperationRegistry(
             True,
             _SCHEMATIC_INSPECT_SCHEMA,
         ),
+        OperationSpec("schematic.inspect", RiskLevel.READ, 15_000, True, _SCHEMATIC_PAGE_SCHEMA),
     )
 )
 

@@ -42,6 +42,13 @@ class AddonEndpoint(Protocol):
         """Stop the endpoint and release its local resources."""
 
 
+class GuiCallbackHandle(Protocol):
+    """Cancelable handle for one callback queued to the ADS GUI thread."""
+
+    def cancel(self) -> bool:
+        """Cancel a callback that has not started and report whether it was canceled."""
+
+
 EndpointFactory: TypeAlias = Callable[[str, MainThreadDispatcher], AddonEndpoint]
 
 
@@ -343,7 +350,7 @@ class _QtLocalEndpoint:
             )
             return
         try:
-            request = decode_request(raw)
+            request = decode_request(raw, registry=self._dispatcher.registry)
         except ProtocolError as exc:
             self._write_protocol_error(state.socket, exc)
             return
@@ -418,6 +425,25 @@ class _QtLocalEndpoint:
     def _stop_on_application_quit(self) -> None:
         self.stop()
 
+    def replace_handlers(
+        self,
+        handlers: Mapping[str, OperationHandler],
+        *,
+        runtime_identity: Mapping[str, JSONValue] | None,
+        from_current_handler: bool,
+    ) -> None:
+        """Swap handlers only when no other decoded request is pending."""
+
+        if self._closed or not self.running:
+            raise RuntimeError("Addon endpoint is not running")
+        if self._admission.pending_request_count != 0:
+            raise RuntimeError("Addon endpoint has pending requests")
+        self._dispatcher.replace_handlers(
+            handlers,
+            runtime_identity=runtime_identity,
+            from_current_handler=from_current_handler,
+        )
+
     def stop(self) -> dict[str, JSONValue]:
         """Close connections, stop listening, and remove only the owned socket."""
 
@@ -443,6 +469,66 @@ class _QtLocalEndpoint:
         }
 
 
+class _QueuedGuiCallback:
+    """Keep a queued Qt receiver alive until one callback runs or is canceled."""
+
+    def __init__(self, callback: Callable[[], None], *, runtime: _QtRuntime | None = None) -> None:
+        if not callable(callback):
+            raise TypeError("GUI callback must be callable")
+        self._callback = callback
+        self._runtime = _load_qt_runtime() if runtime is None else runtime
+        self._lock = threading.Lock()
+        self._cancelled = False
+        self._started = False
+        application = self._runtime.QCoreApplication.instance()
+        if application is None:
+            raise RuntimeError("Qt application is unavailable")
+
+        queued_call = self
+        runtime_object = self._runtime
+
+        class _Receiver(runtime_object.QObject):  # type: ignore[misc, name-defined]
+            requested = runtime_object.Signal()
+
+            def __init__(self) -> None:
+                super().__init__()
+                self.requested.connect(self._deliver, runtime_object.Qt.QueuedConnection)
+
+            @runtime_object.Slot()  # type: ignore[untyped-decorator]
+            def _deliver(self) -> None:
+                queued_call._deliver()
+
+        receiver = _Receiver()
+        receiver.moveToThread(application.thread())
+        self._receiver: Any | None = receiver
+        receiver.requested.emit()
+
+    def cancel(self) -> bool:
+        """Prevent delivery when the queued callback has not started."""
+
+        with self._lock:
+            if self._started or self._cancelled:
+                return False
+            self._cancelled = True
+            return True
+
+    def _deliver(self) -> None:
+        with self._lock:
+            if self._cancelled:
+                callback: Callable[[], None] | None = None
+            else:
+                self._started = True
+                callback = self._callback
+        try:
+            if callback is not None:
+                callback()
+        finally:
+            receiver = self._receiver
+            self._receiver = None
+            if receiver is not None:
+                receiver.deleteLater()
+
+
 class AddonLifecycle:
     """Own exactly one endpoint and make start/stop idempotence explicit."""
 
@@ -457,6 +543,8 @@ class AddonLifecycle:
         self,
         socket_path: str,
         handlers: Mapping[str, OperationHandler],
+        *,
+        runtime_identity: Mapping[str, JSONValue] | None = None,
     ) -> dict[str, JSONValue]:
         """Start once, allow exact duplicate starts, and reject replacement."""
 
@@ -467,7 +555,7 @@ class AddonLifecycle:
             status = self._endpoint.status()
             status["already_running"] = True
             return status
-        dispatcher = MainThreadDispatcher(handlers)
+        dispatcher = MainThreadDispatcher(handlers, runtime_identity=runtime_identity)
         endpoint = self._endpoint_factory(socket_path, dispatcher)
         if not endpoint.running:
             raise RuntimeError("Addon endpoint factory returned a stopped endpoint")
@@ -484,6 +572,27 @@ class AddonLifecycle:
             return {"running": False, "backend": QT_BACKEND}
         return self._endpoint.status()
 
+    def replace_handlers(
+        self,
+        handlers: Mapping[str, OperationHandler],
+        *,
+        runtime_identity: Mapping[str, JSONValue] | None,
+        from_current_handler: bool = True,
+    ) -> None:
+        """Replace the process endpoint mapping without replacing the endpoint."""
+
+        if self._endpoint is None or not self._endpoint.running:
+            raise RuntimeError("Addon endpoint is not running")
+        replace_handlers = getattr(self._endpoint, "replace_handlers", None)
+        if not callable(replace_handlers):
+            raise RuntimeError("Addon endpoint does not support controlled handler replacement")
+        replace_handlers(
+            handlers,
+            runtime_identity=runtime_identity,
+            from_current_handler=from_current_handler,
+        )
+        self._handler_fingerprint = tuple(sorted((name, id(handler)) for name, handler in handlers.items()))
+
     def stop(self) -> dict[str, JSONValue]:
         """Stop the owned endpoint and clear lifecycle state after success."""
 
@@ -499,10 +608,36 @@ class AddonLifecycle:
 _ADDON_LIFECYCLE = AddonLifecycle()
 
 
-def start_addon(socket_path: str, handlers: Mapping[str, OperationHandler]) -> dict[str, JSONValue]:
+def start_addon(
+    socket_path: str,
+    handlers: Mapping[str, OperationHandler],
+    *,
+    runtime_identity: Mapping[str, JSONValue] | None = None,
+) -> dict[str, JSONValue]:
     """Start the process-wide Qt Addon endpoint from the ADS GUI thread."""
 
-    return _ADDON_LIFECYCLE.start(socket_path, handlers)
+    return _ADDON_LIFECYCLE.start(socket_path, handlers, runtime_identity=runtime_identity)
+
+
+def queue_gui_callback(callback: Callable[[], None]) -> GuiCallbackHandle:
+    """Queue one bounded callback to the ADS Qt application thread."""
+
+    return _QueuedGuiCallback(callback)
+
+
+def replace_addon_handlers(
+    handlers: Mapping[str, OperationHandler],
+    *,
+    runtime_identity: Mapping[str, JSONValue] | None,
+    from_current_handler: bool = True,
+) -> None:
+    """Atomically replace the process endpoint handler mapping."""
+
+    _ADDON_LIFECYCLE.replace_handlers(
+        handlers,
+        runtime_identity=runtime_identity,
+        from_current_handler=from_current_handler,
+    )
 
 
 def addon_status() -> dict[str, JSONValue]:
@@ -525,8 +660,11 @@ __all__ = [
     "AddonEndpoint",
     "AddonLifecycle",
     "EndpointFactory",
+    "GuiCallbackHandle",
     "addon_status",
     "probe_qt_capability",
+    "queue_gui_callback",
+    "replace_addon_handlers",
     "start_addon",
     "stop_addon",
     "validate_socket_path",

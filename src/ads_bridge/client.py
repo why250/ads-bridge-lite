@@ -16,6 +16,7 @@ from ads_bridge._json import JSONValue
 from ads_bridge.operations import DEFAULT_OPERATION_REGISTRY
 from ads_bridge.protocol import MAX_RESPONSE_BYTES, RequestEnvelope, encode_request
 from ads_bridge.results import ExecutionResult, ResultValidationError
+from ads_bridge.ssh import LOOPBACK_IPV4
 
 DEFAULT_LOCAL_TIMEOUT_SECONDS: Final = 30.0
 MAX_LOCAL_TIMEOUT_SECONDS: Final = 300.0
@@ -216,11 +217,71 @@ class AdsClient:
         return response
 
 
+class ForwardedAdsClient:
+    """Strict protocol client for an already-verified loopback SSH forwarding."""
+
+    def __init__(self, local_port: int, *, timeout_seconds: float = DEFAULT_LOCAL_TIMEOUT_SECONDS) -> None:
+        """Validate a fixed loopback port without connecting or inspecting state."""
+
+        if type(local_port) is not int or not 1 <= local_port <= 65535:
+            raise ValueError("local_port must be an integer in 1..65535")
+        if (
+            not isinstance(timeout_seconds, (int, float))
+            or isinstance(timeout_seconds, bool)
+            or not math.isfinite(float(timeout_seconds))
+            or not 0 < float(timeout_seconds) <= MAX_LOCAL_TIMEOUT_SECONDS
+        ):
+            raise ValueError(f"timeout_seconds must be in 0..{MAX_LOCAL_TIMEOUT_SECONDS}")
+        self._local_port = local_port
+        self._timeout_seconds = float(timeout_seconds)
+
+    @property
+    def local_endpoint(self) -> tuple[str, int]:
+        """Return the only TCP endpoint this client can contact."""
+
+        return (LOOPBACK_IPV4, self._local_port)
+
+    @property
+    def timeout_seconds(self) -> float:
+        """Return the transport timeout applied to connect, send, and receive."""
+
+        return self._timeout_seconds
+
+    def call(
+        self,
+        operation: str,
+        *,
+        payload: Mapping[str, JSONValue] | None = None,
+        deadline_ms: int | None = None,
+        request_id: str | None = None,
+    ) -> ExecutionResult:
+        """Send one formal request through an existing loopback-only forwarding."""
+
+        request, frame = encode_request(
+            operation,
+            payload=payload,
+            deadline_ms=deadline_ms,
+            request_id=request_id,
+            registry=DEFAULT_OPERATION_REGISTRY,
+        )
+        try:
+            with socket.create_connection(self.local_endpoint, timeout=self._timeout_seconds) as connection:
+                connection.settimeout(self._timeout_seconds)
+                connection.sendall(frame)
+                raw_response = _read_response_frame(connection)
+        except OSError as exc:
+            raise EndpointUnavailableError("ADS forwarded endpoint is unavailable or stale") from exc
+        response = _decode_response_frame(raw_response)
+        _validate_response_identity(response, request)
+        return response
+
+
 __all__ = [
     "DEFAULT_LOCAL_TIMEOUT_SECONDS",
     "MAX_LOCAL_SOCKET_PATH_BYTES",
     "MAX_LOCAL_TIMEOUT_SECONDS",
     "AdsClient",
     "EndpointUnavailableError",
+    "ForwardedAdsClient",
     "ResponseProtocolError",
 ]

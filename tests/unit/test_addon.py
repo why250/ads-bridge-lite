@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import sys
 import unittest
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2] / "src"
 if str(SOURCE_ROOT) not in sys.path:
@@ -13,7 +15,7 @@ if str(SOURCE_ROOT) not in sys.path:
 import ads_bridge.addon as addon_module  # noqa: E402
 from ads_bridge._json import JSONValue  # noqa: E402
 from ads_bridge.addon import AddonLifecycle, probe_qt_capability, validate_socket_path  # noqa: E402
-from ads_bridge.dispatcher import MainThreadDispatcher  # noqa: E402
+from ads_bridge.dispatcher import MainThreadDispatcher, OperationHandler  # noqa: E402
 from ads_bridge.protocol import RequestEnvelope  # noqa: E402
 
 
@@ -35,6 +37,56 @@ class _FakeEndpoint:
         self.stop_count += 1
         self.running = False
         return {"running": False, "already_stopped": False, "socket_path": self.socket_path}
+
+    def replace_handlers(
+        self,
+        handlers: Mapping[str, OperationHandler],
+        *,
+        runtime_identity: Mapping[str, JSONValue] | None,
+        from_current_handler: bool,
+    ) -> None:
+        self.dispatcher.replace_handlers(
+            handlers,
+            runtime_identity=runtime_identity,
+            from_current_handler=from_current_handler,
+        )
+
+
+class _FakeBoundSignal:
+    def __init__(self, callbacks: list[Callable[[], None]], events: list[Callable[[], None]]) -> None:
+        self._callbacks = callbacks
+        self._events = events
+
+    def connect(self, callback: Callable[[], None], _connection_type: object) -> None:
+        self._callbacks.append(callback)
+
+    def emit(self) -> None:
+        self._events.extend(self._callbacks)
+
+
+class _FakeSignalDescriptor:
+    def __init__(self, events: list[Callable[[], None]]) -> None:
+        self._events = events
+        self._name = ""
+
+    def __set_name__(self, _owner: type[object], name: str) -> None:
+        self._name = name
+
+    def __get__(self, instance: Any, _owner: type[object]) -> _FakeBoundSignal:
+        callbacks = instance.__dict__.setdefault(f"_{self._name}_callbacks", [])
+        return _FakeBoundSignal(callbacks, self._events)
+
+
+class _FakeQObject:
+    def __init__(self) -> None:
+        self.thread: object | None = None
+        self.deleted = False
+
+    def moveToThread(self, thread: object) -> None:
+        self.thread = thread
+
+    def deleteLater(self) -> None:
+        self.deleted = True
 
 
 class AddonLifecycleTests(unittest.TestCase):
@@ -91,6 +143,47 @@ class AddonLifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "pending request.*underflow"):
             admission.request_dequeued()
 
+    def test_gui_callback_is_queued_to_application_thread_and_can_be_cancelled(self) -> None:
+        events: list[Callable[[], None]] = []
+        application_thread = object()
+
+        class _Application:
+            @staticmethod
+            def thread() -> object:
+                return application_thread
+
+        class _CoreApplication:
+            @staticmethod
+            def instance() -> _Application:
+                return _Application()
+
+        runtime = addon_module._QtRuntime(
+            QCoreApplication=_CoreApplication,
+            QObject=_FakeQObject,
+            QThread=object,
+            Qt=type("Qt", (), {"QueuedConnection": 1}),
+            Signal=lambda: _FakeSignalDescriptor(events),
+            Slot=lambda: lambda function: function,
+            QLocalServer=object,
+            QLocalSocket=object,
+        )
+        delivered: list[str] = []
+        first = addon_module._QueuedGuiCallback(lambda: delivered.append("first"), runtime=runtime)
+
+        self.assertEqual(delivered, [])
+        callback = events.pop(0)
+        self.assertTrue(callable(callback))
+        callback()
+        self.assertEqual(delivered, ["first"])
+        self.assertFalse(first.cancel())
+
+        second = addon_module._QueuedGuiCallback(lambda: delivered.append("second"), runtime=runtime)
+        self.assertTrue(second.cancel())
+        cancelled_callback = events.pop(0)
+        self.assertTrue(callable(cancelled_callback))
+        cancelled_callback()
+        self.assertEqual(delivered, ["first"])
+
     def test_relative_socket_path_is_rejected_before_host_checks(self) -> None:
         with self.assertRaisesRegex(ValueError, "absolute Unix path"):
             validate_socket_path("relative/endpoint.sock")
@@ -127,6 +220,23 @@ class AddonLifecycleTests(unittest.TestCase):
             lifecycle.start("/runtime/other.sock", {"health": first_handler})
         with self.assertRaisesRegex(RuntimeError, "already running"):
             lifecycle.start("/runtime/endpoint.sock", {"health": lambda request: {}})
+
+    def test_controlled_handler_replacement_preserves_the_endpoint(self) -> None:
+        lifecycle = AddonLifecycle(_FakeEndpoint)
+        lifecycle.start("/runtime/endpoint.sock", {"health": self._handler})
+
+        def replacement(request: RequestEnvelope) -> dict[str, JSONValue]:
+            return {"replacement": request.operation}
+
+        lifecycle.replace_handlers(
+            {"health": replacement},
+            runtime_identity={"release_sha256": "b" * 64},
+            from_current_handler=False,
+        )
+
+        self.assertEqual(lifecycle.status()["available_operations"], ["health"])
+        with self.assertRaisesRegex(RuntimeError, "already running"):
+            lifecycle.start("/runtime/endpoint.sock", {"health": self._handler})
 
     def test_stop_is_idempotent_and_factory_failure_does_not_publish_state(self) -> None:
         def failing_factory(socket_path: str, dispatcher: MainThreadDispatcher) -> _FakeEndpoint:

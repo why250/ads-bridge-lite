@@ -197,6 +197,36 @@ class RequestCacheFakeServerTests(unittest.TestCase):
         self.assertEqual(server.cache.status()["request_cache_in_progress_count"], 1)
         self.assertEqual(server.cache.status()["request_cache_conflict_count"], 1)
 
+    def test_runtime_activation_replay_and_conflict_execute_transition_once(self) -> None:
+        calls = 0
+
+        def activate(request: RequestEnvelope) -> dict[str, JSONValue]:
+            nonlocal calls
+            calls += 1
+            return {"calls": calls, "release_sha256": request.payload["release_sha256"]}
+
+        request_id = "00000000-0000-4000-8000-000000000709"
+        payload = {"release_sha256": "b" * 64, "expected_current_release": "a" * 64}
+        request, frame = encode_request("runtime.activate", payload=payload, request_id=request_id)
+        server = _FakeServer({"runtime.activate": activate})
+
+        primary = server.exchange(frame)
+        replay = server.exchange(frame)
+        conflicting_payload = {"release_sha256": "c" * 64, "expected_current_release": "a" * 64}
+        _conflicting_request, conflicting_frame = encode_request(
+            "runtime.activate",
+            payload=conflicting_payload,
+            request_id=request.request_id,
+        )
+        conflict = server.exchange(conflicting_frame)
+
+        self.assertTrue(primary.ok)
+        self.assertEqual(primary.metadata["replayed"], False)
+        self.assertEqual(replay.data, primary.data)
+        self.assertEqual(replay.metadata["replayed"], True)
+        self.assertEqual(self._error(conflict).code, "REQUEST_ID_CONFLICT")
+        self.assertEqual(calls, 1)
+
     def test_cache_capacity_saturates_on_active_and_evicts_completed_entries(self) -> None:
         calls = 0
 

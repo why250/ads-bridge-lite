@@ -97,6 +97,11 @@ class HealthReport:
     dispatcher_available: bool
     dispatcher_backend: str | None
     reasons: tuple[str, ...] = ()
+    runtime_loader_version: str | None = None
+    runtime_release_sha256: str | None = None
+    runtime_profile_scope: str | None = None
+    runtime_client_id: str | None = None
+    runtime_generation: int | None = None
 
     def __post_init__(self) -> None:
         """Enforce identity, readiness, and bounded public-text invariants."""
@@ -144,13 +149,36 @@ class HealthReport:
         object.__setattr__(self, "reasons", reasons)
         if self.state is HealthState.READY and (not self.is_pde_app or not self.dispatcher_available):
             raise ValueError("ready health requires PDE and dispatcher availability")
+        runtime_values = (
+            self.runtime_loader_version,
+            self.runtime_release_sha256,
+            self.runtime_profile_scope,
+            self.runtime_client_id,
+            self.runtime_generation,
+        )
+        if any(value is not None for value in runtime_values):
+            if any(value is None for value in runtime_values):
+                raise ValueError("health runtime identity must be wholly present or absent")
+            _require_bounded_text(self.runtime_loader_version, field="health.runtime.loader_version", maximum=64)
+            release_sha256 = _require_bounded_text(
+                self.runtime_release_sha256,
+                field="health.runtime.release_sha256",
+                maximum=64,
+            )
+            if len(release_sha256) != 64 or any(character not in "0123456789abcdef" for character in release_sha256):
+                raise ValueError("health runtime release_sha256 must be a lowercase SHA-256 digest")
+            _require_bounded_text(self.runtime_profile_scope, field="health.runtime.profile_scope", maximum=64)
+            _require_bounded_text(self.runtime_client_id, field="health.runtime.client_id", maximum=64)
+            if type(self.runtime_generation) is not int or self.runtime_generation < 1:
+                raise ValueError("health runtime generation must be a positive integer")
 
     @classmethod
     def from_dict(cls, value: Mapping[str, object]) -> HealthReport:
         """Parse an exact health report object."""
 
         expected = {"state", "is_pde_app", "process", "ads", "workspace", "server", "dispatcher", "reasons"}
-        if set(value) != expected:
+        actual_fields = set(value)
+        if actual_fields != expected and actual_fields != expected | {"runtime"}:
             raise ValueError("health report fields do not match the schema")
         process = value["process"]
         ads = value["ads"]
@@ -158,6 +186,7 @@ class HealthReport:
         server = value["server"]
         dispatcher = value["dispatcher"]
         reasons = value["reasons"]
+        runtime = value.get("runtime")
         if not isinstance(process, Mapping):
             raise ValueError("health process must be an object")
         if not isinstance(ads, Mapping):
@@ -198,6 +227,33 @@ class HealthReport:
         )
         user_id_value = process["uid"]
         user_id = None if user_id_value is None else _require_int(user_id_value, field="health.process.uid")
+        runtime_loader_version: str | None = None
+        runtime_release_sha256: str | None = None
+        runtime_profile_scope: str | None = None
+        runtime_client_id: str | None = None
+        runtime_generation: int | None = None
+        if runtime is not None:
+            if not isinstance(runtime, Mapping) or set(runtime) != {
+                "loader_version",
+                "release_sha256",
+                "profile_scope",
+                "client_id",
+                "generation",
+            }:
+                raise ValueError("health runtime must be an exact object")
+            runtime_loader_version = _require_bounded_text(
+                runtime["loader_version"], field="health.runtime.loader_version", maximum=64
+            )
+            runtime_release_sha256 = _require_bounded_text(
+                runtime["release_sha256"], field="health.runtime.release_sha256", maximum=64
+            )
+            runtime_profile_scope = _require_bounded_text(
+                runtime["profile_scope"], field="health.runtime.profile_scope", maximum=64
+            )
+            runtime_client_id = _require_bounded_text(
+                runtime["client_id"], field="health.runtime.client_id", maximum=64
+            )
+            runtime_generation = _require_int(runtime["generation"], field="health.runtime.generation", minimum=1)
         return cls(
             state=state,
             server_instance_id=_canonical_uuid(server["instance_id"], field="health.server_instance_id"),
@@ -217,6 +273,11 @@ class HealthReport:
                 maximum=256,
             ),
             reasons=parsed_reasons,
+            runtime_loader_version=runtime_loader_version,
+            runtime_release_sha256=runtime_release_sha256,
+            runtime_profile_scope=runtime_profile_scope,
+            runtime_client_id=runtime_client_id,
+            runtime_generation=runtime_generation,
         )
 
     def to_dict(self) -> dict[str, JSONValue]:
@@ -225,7 +286,7 @@ class HealthReport:
         workspace: dict[str, JSONValue] | None = None
         if self.workspace_name is not None and self.workspace_path is not None:
             workspace = {"name": self.workspace_name, "path": self.workspace_path}
-        return {
+        result: dict[str, JSONValue] = {
             "state": self.state.value,
             "is_pde_app": self.is_pde_app,
             "process": {"pid": self.process_id, "uid": self.user_id, "username": self.username},
@@ -235,6 +296,15 @@ class HealthReport:
             "dispatcher": {"available": self.dispatcher_available, "backend": self.dispatcher_backend},
             "reasons": list(self.reasons),
         }
+        if self.runtime_release_sha256 is not None:
+            result["runtime"] = {
+                "loader_version": self.runtime_loader_version,
+                "release_sha256": self.runtime_release_sha256,
+                "profile_scope": self.runtime_profile_scope,
+                "client_id": self.runtime_client_id,
+                "generation": self.runtime_generation,
+            }
+        return result
 
 
 @dataclass(frozen=True)
