@@ -1,0 +1,52 @@
+{
+  "schema": "ads-bridge-r0-03-live-evidence/1",
+  "date": "2026-08-15",
+  "ads": {
+    "install_name": "ADS2025",
+    "python_version": "3.12.2",
+    "gui_thread_id": 140266280095168,
+    "workspace_path": "/home/userone/Desktop/MyWorkspace_wrk"
+  },
+  "release": {
+    "bundle_sha256": "e390dc33ad7d39375b7d47b8aa7c52b5dc9f8138f15fc4ae6286a91ba43f4de5",
+    "file_count": 45,
+    "bootstrap_sha256": "1da40bc1df434b44121fee25923c848d6cc350ae619689520d53035a3a7d8d6e"
+  },
+  "checks": {
+    "python_facade_succeeded": true,
+    "python_facade_ran_on_gui_thread": true,
+    "cli_succeeded": true,
+    "cli_ran_on_gui_thread": true,
+    "ael_succeeded": true,
+    "ael_result_is_null": true,
+    "five_read_operations_succeeded": true,
+    "temporary_forwarding_stopped": true
+  },
+  "python": {
+    "request_id": "5c2a2111-db82-4e5b-b8c7-5d67fa7a5442",
+    "source_sha256": "8ca89eb7c4d6aa728a32c3f37ea06b0edb7957c671d53e12da9e7926384a14b9",
+    "response_sha256": "a38b26828d4a8327d23bac1d727100a6ceb2095fb9c9c348494d86266cd0c38f"
+  },
+  "cli": {
+    "request_id": "520c6dec-45d0-4dec-b982-8d4c1839fffa",
+    "response_sha256": "490580930eeda65a4a3ad76484ae46df5a985cf38f49a92661f90bfcb927399a"
+  },
+  "ael": {
+    "request_id": "5eab630a-df28-49bf-9dc8-0587d8d59c32",
+    "source_sha256": "90f58f4bbce08733e9029145bbef54e441772daa846291a1a4bd5a837ec8e6ac",
+    "response_sha256": "de987b34f895e2209459277bd3a530193e120e1c9c170e8e7b198c2753fd6774"
+  },
+  "read_operations": [
+    {"operation": "health", "request_id": "cc4138dc-4567-4e6b-85ee-0cc893694695", "response_sha256": "dc6abb9db59f22795a2052c6beae19d0ebe8017e84439aa6ecf8345f7055926e"},
+    {"operation": "session.inspect", "request_id": "35bcaf3c-4ba4-4a7a-bdd4-8a641b500eea", "response_sha256": "506a28248c30c4d93cbd29ea8849f2d978213258adac788ac0e68825f5f31b53"},
+    {"operation": "catalog.list", "request_id": "c1fc5d9c-12c8-4c29-9a5b-99d6d67fc3eb", "response_sha256": "27211238af3d572fa8979ccf1270c2f23ea5cc8bcd40514d0c11f0eb8a0235da"},
+    {"operation": "schematic.inspect_active", "request_id": "69ed0de5-0ba5-4c3f-a99e-884e40d524b3", "response_sha256": "55771fe4a9a78969a727b04307e0bc0ff2363d9e72afb132cf9d61452eb506e6"},
+    {"operation": "schematic.inspect", "request_id": "188808c1-68c0-49fe-a089-2bfcb18e3f06", "response_sha256": "b4a108be7810685427e4f3e4a7f0f3eed0201db1ccfa469f561794a213d45180"}
+  ],
+  "notes": [
+    "All script and read calls were read-only.",
+    "AEL device output remains unavailable to Python stdout/stderr redirect.",
+    "The successful forwarding used Git OpenSSH because Windows OpenSSH does not provide the required ControlMaster behavior.",
+    "The successful CLI run used an explicit fixed profile file instead of ambient profile discovery."
+  ]
+}

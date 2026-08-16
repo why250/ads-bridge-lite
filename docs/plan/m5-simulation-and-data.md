@@ -1,6 +1,6 @@
 # M5/M5A：仿真、simulation plan 与数据
 
-> 本文件定义范围和验收，不维护 checkbox。权威状态在 [`PLAN.md`](../../PLAN.md)。M5 前置 M4B/G4B；M5A 前置 M5/G5。
+> 本文件只定义范围和验收，不维护 checkbox、认领或动态依赖。权威任务状态与依赖只看 [`PLAN.md`](../../PLAN.md)。
 
 ## 总体模型
 

@@ -13,6 +13,7 @@ if str(SOURCE_ROOT) not in sys.path:
 
 from ads_bridge.schema import (  # noqa: E402
     BooleanSchema,
+    EnumStringSchema,
     IntegerSchema,
     NullableSchema,
     ObjectSchema,
@@ -74,6 +75,18 @@ class SchemaTests(unittest.TestCase):
             schema.validate(1, path="payload.value")
         with self.assertRaises(TypeError):
             NullableSchema(object())  # type: ignore[arg-type]
+
+    def test_enum_string_schema_accepts_only_declared_values(self) -> None:
+        schema = EnumStringSchema(frozenset({"ael", "python"}))
+
+        schema.validate("ael", path="payload.language")
+        schema.validate("python", path="payload.language")
+        for invalid in ("AEL", "", 1, None):
+            with self.subTest(invalid=invalid), self.assertRaises(SchemaValidationError):
+                schema.validate(invalid, path="payload.language")
+
+        with self.assertRaises(ValueError):
+            EnumStringSchema(frozenset())
 
 
 if __name__ == "__main__":

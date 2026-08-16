@@ -14,6 +14,7 @@ from ads_bridge._json import JSONModelError, JSONValue, copy_json_object
 MAX_ERROR_MESSAGE_CODEPOINTS: Final = 2_048
 _ERROR_CODE_PATTERN: Final = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _FORBIDDEN_DETAIL_KEYS: Final = frozenset({"authorization", "password", "secret", "token", "traceback"})
+_SCRIPT_TRACEBACK_CODES: Final = frozenset({"SCRIPT_SYNTAX_ERROR", "SCRIPT_RUNTIME_ERROR"})
 
 
 class ErrorLayer(StrEnum):
@@ -100,6 +101,10 @@ ERROR_DEFINITIONS: Mapping[str, ErrorDefinition] = MappingProxyType(
         "NO_ACTIVE_WORKSPACE": ErrorDefinition(ErrorLayer.ADS, ErrorCategory.HOST_STATE, True, 409),
         "NO_ACTIVE_SCHEMATIC": ErrorDefinition(ErrorLayer.ADS, ErrorCategory.HOST_STATE, True, 409),
         "ADS_API_ERROR": ErrorDefinition(ErrorLayer.ADS, ErrorCategory.HOST_API, False, 500),
+        "SCRIPT_SYNTAX_ERROR": ErrorDefinition(ErrorLayer.PROTOCOL, ErrorCategory.INPUT, False, 400),
+        "SCRIPT_RUNTIME_ERROR": ErrorDefinition(ErrorLayer.ADS, ErrorCategory.HOST_API, False, 400),
+        "SCRIPT_RESULT_MISSING": ErrorDefinition(ErrorLayer.PROTOCOL, ErrorCategory.INPUT, False, 400),
+        "SCRIPT_RESULT_INVALID": ErrorDefinition(ErrorLayer.PROTOCOL, ErrorCategory.INPUT, False, 400),
         "HANDLER_ERROR": ErrorDefinition(ErrorLayer.ADS, ErrorCategory.HOST_API, False, 500),
         "RESPONSE_TOO_LARGE": ErrorDefinition(ErrorLayer.SERVER, ErrorCategory.INTERNAL, False, 500),
         "SERVER_SHUTTING_DOWN": ErrorDefinition(ErrorLayer.SERVER, ErrorCategory.UNAVAILABLE, True, 503),
@@ -114,14 +119,26 @@ def classify_error(code: str) -> ErrorDefinition:
     return ERROR_DEFINITIONS.get(code, _INTERNAL_ERROR_DEFINITION)
 
 
-def _contains_forbidden_detail_key(value: JSONValue) -> bool:
+def _contains_forbidden_detail_key(
+    value: JSONValue,
+    *,
+    allow_root_traceback: bool = False,
+    depth: int = 0,
+) -> bool:
     if isinstance(value, dict):
         return any(
-            key.casefold() in _FORBIDDEN_DETAIL_KEYS or _contains_forbidden_detail_key(child)
+            (
+                key.casefold() in _FORBIDDEN_DETAIL_KEYS
+                and not (allow_root_traceback and depth == 0 and key.casefold() == "traceback")
+            )
+            or _contains_forbidden_detail_key(child, allow_root_traceback=allow_root_traceback, depth=depth + 1)
             for key, child in value.items()
         )
     if isinstance(value, list):
-        return any(_contains_forbidden_detail_key(child) for child in value)
+        return any(
+            _contains_forbidden_detail_key(child, allow_root_traceback=allow_root_traceback, depth=depth + 1)
+            for child in value
+        )
     return False
 
 
@@ -150,7 +167,7 @@ class BridgeError:
             details = copy_json_object(self.details, path="error.details")
         except JSONModelError as exc:
             raise ValueError(str(exc)) from exc
-        if _contains_forbidden_detail_key(details):
+        if _contains_forbidden_detail_key(details, allow_root_traceback=self.code in _SCRIPT_TRACEBACK_CODES):
             raise ValueError("error details contain a forbidden sensitive field")
         object.__setattr__(self, "details", details)
 

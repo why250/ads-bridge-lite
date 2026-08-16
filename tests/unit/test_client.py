@@ -24,6 +24,7 @@ from ads_bridge.client import (  # noqa: E402
     ResponseProtocolError,
 )
 from ads_bridge.errors import BridgeError  # noqa: E402
+from ads_bridge.operations import RAW_DEMO_OPERATION_REGISTRY  # noqa: E402
 from ads_bridge.protocol import ProtocolError, decode_request  # noqa: E402
 from ads_bridge.results import ExecutionResult, ExecutionState, encode_result  # noqa: E402
 
@@ -202,6 +203,48 @@ class AdsClientTests(unittest.TestCase):
             ],
         )
 
+    def test_local_script_methods_use_only_the_explicit_script_registry(self) -> None:
+        observed: list[object] = []
+
+        def script_response(frame: bytes) -> bytes:
+            request = decode_request(frame[:-1], registry=RAW_DEMO_OPERATION_REGISTRY)
+            observed.extend((request.operation, request.risk.value, request.payload, request.deadline_ms))
+            return encode_result(
+                ExecutionResult.success(
+                    request,
+                    data={"schema": "ads-bridge-script-execution/2", "language": "python", "result": 42},
+                )
+            )
+
+        fake_socket = _FakeSocket(script_response)
+        client = AdsClient.local("/runtime/endpoint.sock", timeout_seconds=7.5)
+        with (
+            mock.patch("ads_bridge.client._validate_local_endpoint", return_value=(1000, 1)),
+            mock.patch("ads_bridge.client._validate_peer_credentials"),
+            mock.patch("ads_bridge.client.socket.socket", return_value=fake_socket),
+        ):
+            result = client.execute_python_raw_demo("bridge_result = 6 * 7", deadline_ms=1_234)
+
+        self.assertTrue(result.ok)
+        self.assertEqual(
+            observed,
+            ["script.execute", "run", {"language": "python", "source": "bridge_result = 6 * 7"}, 1_234],
+        )
+
+        observed.clear()
+        with (
+            mock.patch("ads_bridge.client._validate_local_endpoint", return_value=(1000, 1)),
+            mock.patch("ads_bridge.client._validate_peer_credentials"),
+            mock.patch("ads_bridge.client.socket.socket", return_value=_FakeSocket(script_response)),
+        ):
+            result = client.execute_ael('strcat("r0-", "ael");')
+
+        self.assertTrue(result.ok)
+        self.assertEqual(
+            observed,
+            ["script.execute", "run", {"language": "ael", "source": 'strcat("r0-", "ael");'}, 10_000],
+        )
+
     def test_explicit_request_id_is_preserved_for_safe_replay(self) -> None:
         request_id = "00000000-0000-0000-0000-000000000123"
         result = self._call_with_fake(self._success_response, request_id=request_id)
@@ -254,6 +297,29 @@ class AdsClientTests(unittest.TestCase):
         for local_port in (0, 65536, True):
             with self.subTest(local_port=local_port), self.assertRaises(ValueError):
                 ForwardedAdsClient(local_port)
+
+    def test_forwarded_script_methods_use_loopback_and_explicit_script_registry(self) -> None:
+        def script_response(frame: bytes) -> bytes:
+            request = decode_request(frame[:-1], registry=RAW_DEMO_OPERATION_REGISTRY)
+            return encode_result(
+                ExecutionResult.success(
+                    request,
+                    data={"schema": "ads-bridge-script-execution/2", "language": "python", "result": True},
+                )
+            )
+
+        fake_socket = _FakeSocket(script_response)
+        client = ForwardedAdsClient(48766, timeout_seconds=4)
+        with mock.patch("ads_bridge.client.socket.create_connection", return_value=fake_socket) as connect:
+            result = client.execute_python_raw_demo("bridge_result = True")
+
+        self.assertTrue(result.ok)
+        connect.assert_called_once_with(("127.0.0.1", 48766), timeout=4.0)
+
+        second_socket = _FakeSocket(script_response)
+        with mock.patch("ads_bridge.client.socket.create_connection", return_value=second_socket):
+            ael_result = client.execute_ael('strcat("r0-", "ael");')
+        self.assertTrue(ael_result.ok)
 
     def test_forwarded_client_redacts_loopback_connection_failure(self) -> None:
         client = ForwardedAdsClient(48766)

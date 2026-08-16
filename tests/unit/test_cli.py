@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path, PurePosixPath
@@ -38,6 +39,7 @@ from ads_bridge.loader_install import (  # noqa: E402
     LoaderInstallReport,
     LoaderInstallState,
 )
+from ads_bridge.operations import RAW_DEMO_OPERATION_REGISTRY  # noqa: E402
 from ads_bridge.protocol import encode_request  # noqa: E402
 from ads_bridge.results import ExecutionResult, ExecutionState, ExecutionStatus  # noqa: E402
 from ads_bridge.snapshots import SessionSnapshot  # noqa: E402
@@ -283,6 +285,83 @@ class CliTests(unittest.TestCase):
         self.assertEqual(exit_code, 2)
         self.assertIsNone(invalid_identity["request_id"])
         self.assertEqual(invalid_identity["error"]["code"], "INVALID_REQUEST")
+
+    def test_script_execute_reads_explicit_utf8_file_and_emits_formal_json(self) -> None:
+        profile = self._profile()
+        request_id = str(uuid4())
+        request, _frame = encode_request(
+            "script.execute",
+            payload={"language": "python", "source": "bridge_result = 6 * 7\n"},
+            request_id=request_id,
+            registry=RAW_DEMO_OPERATION_REGISTRY,
+        )
+        result = ExecutionResult.success(request, data={"schema": "ads-bridge-script-execution/2", "result": 42})
+        client = mock.Mock()
+        client.execute_script.return_value = result
+        output = io.StringIO()
+
+        with tempfile.TemporaryDirectory() as directory:
+            source_file = Path(directory) / "smoke.py"
+            source_file.write_text("bridge_result = 6 * 7\n", encoding="utf-8", newline="")
+            with (
+                mock.patch("ads_bridge.cli.load_profile", return_value=profile) as load,
+                mock.patch("ads_bridge.cli.ForwardedAdsClient", return_value=client) as forwarded,
+                redirect_stdout(output),
+            ):
+                exit_code = main(
+                    [
+                        "script",
+                        "execute",
+                        "--profile",
+                        "IC_Server",
+                        "--language",
+                        "python",
+                        "--file",
+                        str(source_file),
+                        "--deadline-ms",
+                        "2500",
+                        "--request-id",
+                        request_id,
+                    ]
+                )
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(json.loads(output.getvalue()), result.to_dict())
+        load.assert_called_once_with("IC_Server", config_path=None)
+        forwarded.assert_called_once_with(48766, timeout_seconds=30.0)
+        client.execute_script.assert_called_once_with(
+            "python",
+            "bridge_result = 6 * 7\n",
+            deadline_ms=2500,
+            request_id=request_id,
+        )
+
+    def test_script_execute_supports_stdin_and_stable_failures(self) -> None:
+        profile = self._profile()
+        output = io.StringIO()
+        client = mock.Mock()
+        client.execute_script.side_effect = EndpointUnavailableError("host-specific tunnel detail")
+        with (
+            mock.patch("ads_bridge.cli.load_profile", return_value=profile),
+            mock.patch("ads_bridge.cli.ForwardedAdsClient", return_value=client),
+            mock.patch("sys.stdin", io.StringIO('decl message = "hello";\n')),
+            redirect_stdout(output),
+        ):
+            exit_code = main(["script", "execute", "--language", "ael", "--stdin"])
+
+        failure = json.loads(output.getvalue())
+        self.assertEqual(exit_code, 1)
+        self.assertEqual(failure["operation"], "script.execute")
+        self.assertEqual(failure["error"]["code"], "ENDPOINT_UNAVAILABLE")
+        self.assertNotIn("host-specific", output.getvalue())
+
+        oversized = io.StringIO("x" * 16_385)
+        output = io.StringIO()
+        with mock.patch("sys.stdin", oversized), redirect_stdout(output):
+            exit_code = main(["script", "execute", "--language", "python", "--stdin"])
+
+        self.assertEqual(exit_code, 2)
+        self.assertEqual(json.loads(output.getvalue())["error"]["code"], "INVALID_REQUEST")
 
     def test_lifecycle_status_json_loads_exact_profile_and_explicit_paths(self) -> None:
         profile = self._profile()
@@ -530,6 +609,37 @@ class CliTests(unittest.TestCase):
         self.assertEqual(failure["command"], "check")
         self.assertEqual(failure["error"]["code"], "content_mismatch")
         self.assertEqual(failure["error"]["message"], "Managed loader content differs.")
+
+    def test_runtime_disable_uses_only_the_external_installer(self) -> None:
+        profile = self._profile()
+        manager = mock.Mock()
+        manager.runner = mock.Mock()
+        installer = mock.Mock()
+        installer.disable.return_value = LoaderInstallReport(
+            command="disable",
+            state=LoaderInstallState.DISABLED,
+            profile_scope=profile.scope_key,
+            client_id="client-a",
+            loader_version="1",
+            active_release_sha256="a" * 64,
+            previous_release_sha256=None,
+            generation=2,
+        )
+        output = io.StringIO()
+        with (
+            mock.patch("ads_bridge.cli._runtime_manager", return_value=(profile, manager)),
+            mock.patch("ads_bridge.cli.LoaderInstaller", return_value=installer),
+            redirect_stdout(output),
+        ):
+            exit_code = main(["runtime", "disable", "--client-id", "client-a", "--json"])
+
+        value = json.loads(output.getvalue())
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(value["command"], "disable")
+        self.assertEqual(value["state"], "disabled")
+        installer.disable.assert_called_once_with()
+        installer.install.assert_not_called()
+        manager.initialize.assert_not_called()
 
     def test_runtime_endpoint_failure_preserves_explicit_request_identity(self) -> None:
         profile = self._profile()

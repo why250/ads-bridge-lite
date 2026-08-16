@@ -257,6 +257,32 @@ def _installer_checks(package_source: Path, release_sha256: str, client_id: str)
             f'FilePath="{client_root / "loader" / "ads_bridge_loader" / "__init__.py"}"'.encode() in enabled_xml
         )
         disabled_xml = enabled_xml.replace(b'Enabled="1"', b'Enabled="0"')
+
+        runner.ads_running = True
+        try:
+            installer.disable()
+        except LoaderInstallError:
+            checks["running_ads_blocks_disable"] = addon_xml_path.read_bytes() == enabled_xml
+        runner.ads_running = False
+        runner.fail_replacement_publish = True
+        try:
+            installer.disable()
+        except LoaderInstallError:
+            config_entries = sorted(path.name for path in addon_config_root.iterdir())
+            checks["disable_publish_failure_restores"] = (
+                addon_xml_path.read_bytes() == enabled_xml and config_entries == ["eesof_addons.xml"]
+            )
+        disabled_report = installer.disable()
+        disabled_checked = installer.check()
+        disabled_repeated = installer.disable()
+        checks["exact_disable_idempotent"] = (
+            disabled_report.state is LoaderInstallState.DISABLED
+            and disabled_checked.state is LoaderInstallState.DISABLED
+            and disabled_repeated.state is LoaderInstallState.DISABLED
+            and addon_xml_path.read_bytes() == disabled_xml
+        )
+        installer.install(initial_release_sha256=release_sha256)
+
         addon_xml_path.write_bytes(disabled_xml)
         disabled = installer.check()
         repaired_disabled = installer.install(initial_release_sha256=release_sha256)
@@ -833,6 +859,9 @@ def main() -> None:
             "installer_round_trip",
             "loader_package_read_only",
             "startup_file_is_python",
+            "running_ads_blocks_disable",
+            "disable_publish_failure_restores",
+            "exact_disable_idempotent",
             "disabled_registration_repaired",
             "legacy_registration_check_rejected",
             "legacy_registration_repaired",

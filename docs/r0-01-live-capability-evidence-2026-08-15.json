@@ -1,0 +1,50 @@
+{
+  "ads_install_name": "ADS2025",
+  "ael": {
+    "available": true,
+    "context": "CmdOp",
+    "named_call": {
+      "completed": true,
+      "result": "r0-ael-named-call"
+    },
+    "public_names": [
+      "AELValue",
+      "call",
+      "decl",
+      "hpeesof_path",
+      "running_automation"
+    ],
+    "python_stream_capture": {
+      "stderr": "",
+      "stdout": ""
+    },
+    "source_api": "ael.call.execute/ael.call.evaluate",
+    "source_execution": {
+      "completed": true,
+      "evaluate_result": 24,
+      "execute_result_is_none": true
+    },
+    "syntax_check": {
+      "invalid_rejected": true,
+      "valid_accepted": true
+    }
+  },
+  "ael_source_execution_proven": true,
+  "de": {
+    "active_workspace_path": "/home/userone/Desktop/MyWorkspace_wrk",
+    "available": true,
+    "is_pde_app": true,
+    "workspace_is_open": true
+  },
+  "note": "The probe uses documented AEL functions only and does not open, modify, or save a design.",
+  "probe": "ads-bridge-r0-01/1",
+  "python_execution": {
+    "exception": "r0-python-exception",
+    "exception_type": "RuntimeError",
+    "exec_completed": true,
+    "stderr": "r0-python-stderr\n",
+    "stdout": "r0-python-stdout\n"
+  },
+  "python_version": "3.12.2",
+  "thread_id": 140200546966976
+}

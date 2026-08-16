@@ -103,6 +103,47 @@ class StringSchema:
 
 
 @dataclass(frozen=True)
+class LiteralStringSchema:
+    """Schema accepting exactly one fixed string value."""
+
+    expected: str
+
+    def __post_init__(self) -> None:
+        """Require a non-empty literal suitable for a protocol field."""
+
+        if not isinstance(self.expected, str) or not self.expected:
+            raise ValueError("literal string schema expected value must be a non-empty string")
+
+    def validate(self, value: object, *, path: str) -> None:
+        """Validate that ``value`` equals the configured literal."""
+
+        if value != self.expected or not isinstance(value, str):
+            raise SchemaValidationError(path, f"must be {self.expected!r}.")
+
+
+@dataclass(frozen=True)
+class EnumStringSchema:
+    """Schema accepting one value from a fixed non-empty string set."""
+
+    allowed: frozenset[str]
+
+    def __post_init__(self) -> None:
+        """Freeze and validate the allowed string values."""
+
+        allowed = frozenset(self.allowed)
+        if not allowed or any(not isinstance(value, str) or not value for value in allowed):
+            raise ValueError("enum string schema values must be non-empty strings")
+        object.__setattr__(self, "allowed", allowed)
+
+    def validate(self, value: object, *, path: str) -> None:
+        """Validate that ``value`` belongs to the configured string set."""
+
+        if not isinstance(value, str) or value not in self.allowed:
+            choices = ", ".join(repr(choice) for choice in sorted(self.allowed))
+            raise SchemaValidationError(path, f"must be one of: {choices}.")
+
+
+@dataclass(frozen=True)
 class NullableSchema:
     """Schema accepting JSON null or one nested value schema."""
 
@@ -172,7 +213,9 @@ EMPTY_OBJECT_SCHEMA = ObjectSchema(properties={})
 __all__ = [
     "BooleanSchema",
     "EMPTY_OBJECT_SCHEMA",
+    "EnumStringSchema",
     "IntegerSchema",
+    "LiteralStringSchema",
     "NullableSchema",
     "ObjectSchema",
     "SchemaValidationError",

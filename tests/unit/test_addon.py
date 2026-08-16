@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import atexit
+import errno
+import os
+import stat
 import sys
 import unittest
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
+from unittest import mock
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2] / "src"
 if str(SOURCE_ROOT) not in sys.path:
@@ -16,6 +22,7 @@ import ads_bridge.addon as addon_module  # noqa: E402
 from ads_bridge._json import JSONValue  # noqa: E402
 from ads_bridge.addon import AddonLifecycle, probe_qt_capability, validate_socket_path  # noqa: E402
 from ads_bridge.dispatcher import MainThreadDispatcher, OperationHandler  # noqa: E402
+from ads_bridge.operations import RAW_DEMO_OPERATION_REGISTRY  # noqa: E402
 from ads_bridge.protocol import RequestEnvelope  # noqa: E402
 
 
@@ -188,6 +195,146 @@ class AddonLifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "absolute Unix path"):
             validate_socket_path("relative/endpoint.sock")
 
+    def test_stale_recovery_removes_only_the_validated_socket_identity(self) -> None:
+        assert_lock_identity = mock.Mock()
+        process_lock = cast(
+            addon_module._EndpointProcessLock,
+            SimpleNamespace(assert_path_identity=assert_lock_identity),
+        )
+        identity = addon_module._FileIdentity(11, 23)
+        with (
+            mock.patch.object(os.path, "lexists", return_value=True),
+            mock.patch.object(addon_module, "_owned_socket_identity", return_value=identity),
+            mock.patch.object(addon_module, "_probe_stale_socket") as probe,
+            mock.patch.object(addon_module, "_remove_exact_owned_socket", return_value=True) as remover,
+        ):
+            recovered = addon_module._recover_stale_socket("/runtime/endpoint.sock", process_lock)
+
+        self.assertTrue(recovered)
+        self.assertEqual(assert_lock_identity.call_count, 2)
+        probe.assert_called_once_with("/runtime/endpoint.sock")
+        remover.assert_called_once_with("/runtime/endpoint.sock", identity)
+
+    def test_live_listener_is_never_recovered(self) -> None:
+        process_lock = cast(
+            addon_module._EndpointProcessLock,
+            SimpleNamespace(assert_path_identity=mock.Mock()),
+        )
+        identity = addon_module._FileIdentity(11, 23)
+        with (
+            mock.patch.object(os.path, "lexists", return_value=True),
+            mock.patch.object(addon_module, "_owned_socket_identity", return_value=identity),
+            mock.patch.object(
+                addon_module,
+                "_probe_stale_socket",
+                side_effect=RuntimeError("live listener"),
+            ),
+            mock.patch.object(addon_module, "_remove_exact_owned_socket") as remover,
+            self.assertRaisesRegex(RuntimeError, "live listener"),
+        ):
+            addon_module._recover_stale_socket("/runtime/endpoint.sock", process_lock)
+
+        remover.assert_not_called()
+
+    def test_exact_socket_removal_rejects_changed_or_unsafe_path(self) -> None:
+        socket_path = "/runtime/endpoint.sock"
+        parent_path = Path(socket_path).parent
+        safe_socket = SimpleNamespace(
+            st_mode=stat.S_IFSOCK | 0o600,
+            st_uid=1000,
+            st_nlink=1,
+            st_dev=11,
+            st_ino=23,
+        )
+        safe_parent = SimpleNamespace(st_dev=11)
+
+        unsafe_values = (
+            ("identity", safe_socket, addon_module._FileIdentity(11, 24)),
+            ("type", SimpleNamespace(**{**vars(safe_socket), "st_mode": stat.S_IFREG | 0o600}), None),
+            ("owner", SimpleNamespace(**{**vars(safe_socket), "st_uid": 2000}), None),
+            ("link", SimpleNamespace(**{**vars(safe_socket), "st_nlink": 2}), None),
+            ("mode", SimpleNamespace(**{**vars(safe_socket), "st_mode": stat.S_IFSOCK | 0o660}), None),
+            ("device", SimpleNamespace(**{**vars(safe_socket), "st_dev": 12}), None),
+        )
+        for label, socket_metadata, expected_identity in unsafe_values:
+            with self.subTest(label=label):
+                identity = expected_identity or addon_module._FileIdentity(
+                    socket_metadata.st_dev, socket_metadata.st_ino
+                )
+
+                def metadata(path: object, tested_socket: object = socket_metadata) -> object:
+                    return safe_parent if path == parent_path else tested_socket
+
+                with (
+                    mock.patch.object(os.path, "lexists", return_value=True),
+                    mock.patch.object(os, "getuid", return_value=1000, create=True),
+                    mock.patch.object(os, "lstat", side_effect=metadata),
+                    mock.patch.object(os, "unlink") as unlinker,
+                    self.assertRaises(RuntimeError),
+                ):
+                    addon_module._remove_exact_owned_socket(socket_path, identity)
+                unlinker.assert_not_called()
+
+    def test_endpoint_lock_contention_fails_before_stale_recovery(self) -> None:
+        directory = SimpleNamespace(
+            st_mode=stat.S_IFDIR | 0o700,
+            st_uid=1000,
+            st_dev=11,
+            st_ino=23,
+        )
+        fcntl_module = SimpleNamespace(
+            LOCK_EX=1,
+            LOCK_NB=2,
+            LOCK_UN=4,
+            flock=mock.Mock(side_effect=BlockingIOError(errno.EAGAIN, "held")),
+        )
+        with (
+            mock.patch.object(addon_module, "import_module", return_value=fcntl_module),
+            mock.patch.object(os, "getuid", return_value=1000, create=True),
+            mock.patch.object(os, "O_NOFOLLOW", 8, create=True),
+            mock.patch.object(os, "O_DIRECTORY", 16, create=True),
+            mock.patch.object(os, "open", return_value=7),
+            mock.patch.object(os, "fstat", return_value=directory),
+            mock.patch.object(os, "lstat", return_value=directory),
+            mock.patch.object(os, "close") as closer,
+            self.assertRaisesRegex(RuntimeError, "another process holds"),
+        ):
+            addon_module._EndpointProcessLock.acquire("/runtime/endpoint.sock")
+
+        closer.assert_called_once_with(7)
+
+    def test_normal_stop_unregisters_exit_cleanup_and_releases_lock(self) -> None:
+        endpoint: Any = object.__new__(addon_module._QtLocalEndpoint)
+        endpoint._closed = False
+        endpoint.socket_path = "/runtime/endpoint.sock"
+        endpoint._connections = {}
+        endpoint._server = SimpleNamespace(close=mock.Mock())
+        endpoint._atexit_registered = True
+        assert_lock_identity = mock.Mock()
+        release_lock = mock.Mock()
+        endpoint._process_lock = SimpleNamespace(
+            assert_path_identity=assert_lock_identity,
+            release=release_lock,
+        )
+        endpoint._socket_identity = addon_module._FileIdentity(11, 23)
+        endpoint._request_cache = SimpleNamespace(clear=mock.Mock())
+        endpoint._application = SimpleNamespace(aboutToQuit=SimpleNamespace(disconnect=mock.Mock()))
+        endpoint._response_count = 3
+
+        with (
+            mock.patch.object(atexit, "unregister") as unregister,
+            mock.patch.object(addon_module, "_remove_exact_owned_socket", return_value=True) as remover,
+        ):
+            result = endpoint.stop()
+
+        self.assertFalse(result["running"])
+        self.assertTrue(endpoint._closed)
+        self.assertFalse(endpoint._atexit_registered)
+        unregister.assert_called_once_with(endpoint._cleanup_on_process_exit)
+        remover.assert_called_once_with(endpoint.socket_path, endpoint._socket_identity)
+        assert_lock_identity.assert_called_once_with()
+        release_lock.assert_called_once_with()
+
     def test_start_duplicate_stop_and_restart_are_deterministic(self) -> None:
         created: list[_FakeEndpoint] = []
 
@@ -220,6 +367,20 @@ class AddonLifecycleTests(unittest.TestCase):
             lifecycle.start("/runtime/other.sock", {"health": first_handler})
         with self.assertRaisesRegex(RuntimeError, "already running"):
             lifecycle.start("/runtime/endpoint.sock", {"health": lambda request: {}})
+
+    def test_explicit_registry_is_installed_and_cannot_change_while_running(self) -> None:
+        lifecycle = AddonLifecycle(_FakeEndpoint)
+        handlers = {"script.execute": self._handler}
+
+        result = lifecycle.start(
+            "/runtime/endpoint.sock",
+            handlers,
+            registry=RAW_DEMO_OPERATION_REGISTRY,
+        )
+
+        self.assertEqual(result["available_operations"], ["script.execute"])
+        with self.assertRaisesRegex(RuntimeError, "already running"):
+            lifecycle.start("/runtime/endpoint.sock", handlers)
 
     def test_controlled_handler_replacement_preserves_the_endpoint(self) -> None:
         lifecycle = AddonLifecycle(_FakeEndpoint)

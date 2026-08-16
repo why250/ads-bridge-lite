@@ -1,6 +1,6 @@
 # M4B：ADS layout authoring 与 stream interchange
 
-> 本文件定义范围和验收，不维护 checkbox。权威状态在 [`PLAN.md`](../../PLAN.md)。前置为 M4A/G4A 全部通过。
+> 本文件只定义范围和验收，不维护 checkbox、认领或动态依赖。权威任务状态与依赖只看 [`PLAN.md`](../../PLAN.md)。
 
 ## 目标与边界
 

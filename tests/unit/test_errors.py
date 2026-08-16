@@ -58,6 +58,21 @@ class BridgeErrorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "non-finite"):
             BridgeError.from_code("INTERNAL_ERROR", "safe", details={"value": float("nan")})
 
+    def test_only_script_errors_may_expose_one_bounded_root_traceback(self) -> None:
+        script_error = BridgeError.from_code(
+            "SCRIPT_RUNTIME_ERROR",
+            "script failed",
+            details={"traceback": "bounded caller-visible trace"},
+        )
+
+        self.assertEqual(script_error.details["traceback"], "bounded caller-visible trace")
+        with self.assertRaisesRegex(ValueError, "forbidden sensitive"):
+            BridgeError.from_code(
+                "SCRIPT_RUNTIME_ERROR",
+                "script failed",
+                details={"nested": {"traceback": "not allowed"}},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

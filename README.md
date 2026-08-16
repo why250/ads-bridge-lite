@@ -20,9 +20,14 @@ adapter、版本化 fixture 与稳定 CLI。
 | M2：SSH tunnel、部署、profile 与生命周期 | 已完成，3/3 阶段门通过 |
 | M3：session/workspace/schematic 结构化读取 | 已完成，3/3 阶段门通过 |
 | M4：正式手工 attach 与第一个安全写闭环 | 进行中；每个 ADS 进程一次的 Console bootstrap 是正式基线，自动 Addon 为后续可选增强 |
+| R0：Raw Script Bridge MVP | 已完成；live 主路径、restart recovery、最终回归和 endpoint cleanup 均通过 |
 
 跨对话的任务状态以 [PLAN.md](PLAN.md) 为唯一事实源。分域规格只定义范围和验收，不保存 checkbox、当前任务或活跃认领；
 不要根据聊天记录、规格文档或冻结归档判断任务是否完成。
+
+R0 demo 的最短复现路径、Python/AEL/CLI 示例、SSH profile、停止与恢复步骤见
+[R0 raw script live smoke 操作手册](docs/r0-live-smoke-runbook.zh-CN.md)；协议语义见
+[R0 raw script 执行契约](docs/r0-raw-script-contract.zh-CN.md)。
 
 ## 建议阅读顺序
 
@@ -362,18 +367,118 @@ GUI 主线程调度和全部已注册 allowlisted operations 与自动加载方�
 - 用户只执行固定 bootstrap，不向远程请求开放代码、模块或路径参数；
 - bootstrap 重复执行必须返回 `already_running`，不得创建重复 endpoint；
 - 成功输出结构化 ready 结果，失败在 Console 中保留可诊断异常；
-- ADS 退出或重启后，用户需要再次执行同一 attach 流程；
+- ADS 退出或重启后，用户需要再次执行同一 attach 流程；正常 stop/about-to-quit/atexit 会按最初绑定的
+  device/inode 清理 endpoint；若宿主退出未执行 Python cleanup，下一进程只有拿到 mode-0700 socket 目录的排他锁、
+  验证 owner/mode/link/device/inode 并证明没有 listener 后，才恢复同 UID 的 stale socket；
 - attach 后必须通过 health、session、catalog 和 schematic smoke。
+
+当前 `IC_Server` 上的固定 Console 入口是：
+
+```python
+from pathlib import Path; _p=Path("/home/userone/.local/share/ads-bridge/manual/bootstrap.py"); exec(compile(_p.read_bytes(), str(_p), "exec"), globals())
+```
+
+该文件固定选择已验证的 `manual-readonly` 内容寻址 release 和
+`/home/userone/.local/share/ads-bridge/manual/socket/endpoint.sock`，不接受远程传入的 Python、AEL、模块或路径。
+同一 ADS 进程重复执行上面同一行应返回 `already_running=true`。
 
 切换到该模式时，应在 ADS 停止后精确停用或移除当前未验收成功的本工具自动 Addon 注册，避免 clean start
 继续显示 loader 错误；不得覆盖其他 Addon、未知 XML 或未知文件。
 
+维护者使用 `ads-bridge runtime disable` 完成停用。该命令要求 ADS 和 Data Display 都已停止，先完整验证固定
+loader、activation、release、注册文件 owner/mode/link/content，再只把精确 canonical 注册中的 `Enabled="1"`
+原子替换为 `Enabled="0"`；已停用时幂等，任何未知或并发变化均 fail closed。
+
 该选择只降低无人值守程度，不改变 Bridge 启动后的功能、性能或安全 operation registry。详细决策见
 [手工 Console attach 作为正式启动基线](docs/manual-console-attach-decision.zh-CN.md)。
+
+R0 另提供显式 opt-in 的 Python/AEL raw script endpoint。它不是默认只读 manual attach 的一部分，能够执行调用方
+提供的任意 ADS 进程内代码；请求、结果、stdout/stderr、异常、AEL `CmdOp` context、CLI 和恢复边界见
+[R0 raw script 执行契约](docs/r0-raw-script-contract.zh-CN.md)。
 
 此前实现的固定 loader、`runtime install/check/status/activate/rollback`、activation CAS 和迁移恢复代码作为研究资产
 保留，但尚未完成真实自动启动生产验收，也不再阻塞 M4。自动 Addon、进程内 release 切换、原子升级/rollback 和
 启动诊断统一推迟到 M8-15 GO/NO-GO；不得把已有离线测试结果描述为自动启动已可用。
+
+## M4 设计操作 policy
+
+M4-01 提供独立于传输层 `RiskLevel(read/write/run)` 的设计状态风险分类：`read`、`modify`、`replace` 和
+`destructive`。`DesignPolicyHook` 是不可变、default-deny 的执行前门；每个精确 operation 固定 target kind、必要
+precondition、preview/save/confirmation 要求和 audit fields。未知 operation、risk/target 不匹配或任一证据缺失都会返回
+版本化 `ads-bridge-policy-decision/1` deny 结果，operation handler 不应启动。
+
+```python
+from ads_bridge import DEFAULT_DESIGN_POLICY
+
+visible_policies = DEFAULT_DESIGN_POLICY.registered_policies(
+    ("health", "session.inspect", "catalog.list", "schematic.inspect_active", "schematic.inspect")
+)
+assert all(policy.risk_class == "read" for policy in visible_policies)
+```
+
+默认 policy 已为后续 `schematic.parameter.set` 固定 `modify` 契约，但当前正式 manual registry 尚未注册该 operation，
+所以能力投影不会公开它，也不能执行设计写入。`PolicyEvidence` 只能由后续可信校验/preview/save/confirmation 层构造；
+请求中的裸布尔值不能直接作为已满足证据。`replace` 和 `destructive` 还必须验证并审计 confirmation。M4-02..M4-05
+将依次补齐具体参数校验、save boundary、preview 和单参数执行闭环。
+
+M4-02 的 `ParameterValidator` 只消费已经结构化读取的完整 `SchematicSnapshot`，不访问或修改 ADS。每个
+`ParameterConstraint` 必须绑定精确 schematic view、instance master、instance 和 parameter，并显式声明值类型、writable、
+单位换算、范围、枚举或文本上限；没有通用 ADS/PDK 单位猜测。constraint 只能来自服务端持有的不可变
+`ParameterConstraintRegistry`，RPC 请求只引用其名称，不能提交或覆盖 writable/type/unit/range。当前归一化值与完整 constraint
+共同生成 SHA-256 fingerprint，proposal 校验必须携带匹配的 `expected_current_fingerprint`，因此 target、语义值、单位表或范围
+变化都会 fail closed；仅改变等价原始表示（例如 `1000 mV` 与 `1 V`）目前不视为语义变化，原始表示 CAS 留给后续加固。
+
+```python
+from ads_bridge import ParameterConstraintRegistry, ParameterValidator
+
+registry = ParameterConstraintRegistry((approved_constraint,))  # server-owned configuration
+validator = ParameterValidator(registry)
+state = validator.inspect(schematic_snapshot, approved_constraint.name)
+validated = validator.validate_change(
+    schematic_snapshot,
+    approved_constraint.name,
+    "2.5 V",
+    expected_current_fingerprint=state.fingerprint,
+)
+```
+
+该结果只证明 exact target、当前值 CAS、类型/单位/范围和白名单约束通过；它不会调用 handler、修改内存设计或保存文件。
+公开的 state/change 对象是可序列化、可复验的数据，不是授权 token；后续执行层必须使用服务端 registry 和 fresh snapshot
+重新验证。具体 constraint 的 writable/type/unit 仍须用 ADS 2025/PDK fixture 证实，M4-03..M4-05 通过前不能执行设计写入。
+
+M4-03 的 `WriteBoundary` 用固定阶段记录 validated/prepared、memory mutation、design update、transaction commit、save API
+返回和独立 re-read。`SAVE_RETURNED` 只表示 save 调用权威返回，不表示 durable 或 atomic；公开结果始终
+`atomic=false`。失败只在 mutation 未开始，或 transaction rollback 返回且独立旧值回读匹配时，才能声明
+`failed_no_change`。save 已开始后的失败/未知不能靠进程内 rollback 清除，必须保留 `partial`/`completion_unknown` 和恢复要求。
+
+M4-04 的 `ChangePreviewService` 生成稳定 `ads-bridge-change-preview/1` dry-run，绑定 server-owned constraint/policy digest、
+精确目标、current/proposed 归一化值、risk/preconditions、save impact 和 expected fingerprint。preview 明确
+`authorizes_execution=false`；执行前必须对 fresh snapshot 重新验证。M4-05 的 `ParameterWriteExecutor` 是尚未注册生产 operation 的
+注入式编排器：只接受 raw scalar 和 CAS/preview token，不接受客户端提供的 constraint 或 validated object；它按
+fresh read→validate/preview/policy→transaction→mutation→update→commit→save return→independent re-read 串行执行一次，绝不自动重试。
+每次请求在 transaction 前先写入 owner-only、跨进程加锁、原子替换并 fsync 的持久 reconciliation journal；request ID
+与完整五项写意图摘要绑定。transaction open 状态不明或 mutation started 后的 `partial`/`completion_unknown` 会锁住
+exact target；只有明确 no-change 或 save 后独立回读成功才能 finalize。rollback 必须显式返回且旧值独立回读匹配，
+否则保留恢复要求；journal finalize 失败也不能误报成功。
+
+ADS 2025 ordinary-scalar adapter 只使用 public `de.db.Transaction`、`db.Param.value`、`Design.save_design()` 和有界
+schematic reader；不使用 raw AEL、CDF experimental path 或 private authoring API。默认 update 阶段执行 setter 后精确
+回读，服务端可固定注入 typed callback，但请求不能选择 callback。四字段 handler 只接受 `constraint_name`、`proposed`、
+`expected_current_fingerprint` 和 `expected_preview_fingerprint`，request ID 来自协议 envelope；它目前刻意不在正式 registry。
+M4-07 仍需在 disposable workspace 验证真实 V_DC/Vdc setter、rollback、commit/save、独立回读及 ADS restart 持久性，
+所以正式 manual registry 继续只有五个只读 operation。
+
+## M5 headless foundation（尚未形成仿真闭环）
+
+M5-01 只读解析显式 ADS 2025 install root，并验证固定 `hpeesofsim`、bundled Python、`ds_export`/`dsdump`、boot script
+与版本证据。M5-02 的环境提取器固定使用 `/usr/bin/env -i` 和无 profile 的 `/bin/bash`，在调用方验证的空 0700
+HOME/cwd 中加载摘要、owner、mode 已锁定的 vendor script；拒绝 user/cwd custom config、shell functions、`BASH_ENV`、
+`ENV`、`PYTHON*` 和 `ADS_BRIDGE_*`。可选 `ADS_LICENSE_FILE` 值只经有界 stdin 传入，不进入命令、公开结果、摘要或异常。
+该阶段只提取 allowlisted environment，不运行 `hpeesofsim`、不检查或占用 license。
+
+M5-06 目前只读取 absolute/canonical/non-link 的 recorded/owned JSON dataset fixture，保留 axis、unit、shape、复数实虚部，
+提供 DataFrame-like frame 与基于完整源数据的 summary；行截断是显式的，源文件/数据量/单元格都有硬上限。
+正式 `keysight.ads.dataset` backend、pandas 转换、`ds_export`/`dsdump` fallback 和 design→simulation provenance 尚未实现。
 
 ## M3 session snapshot 模型
 

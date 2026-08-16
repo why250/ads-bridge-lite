@@ -1,0 +1,53 @@
+{
+  "schema": "ads-bridge-recorded-dataset/1",
+  "dataset_id": "recorded-complex-sweep",
+  "backend": "recorded_fixture",
+  "backend_version": "1",
+  "axes": [
+    {
+      "name": "frequency",
+      "unit": "Hz",
+      "value_kind": "real",
+      "values": [1000000000.0, 2000000000.0, 3000000000.0]
+    },
+    {
+      "name": "temperature",
+      "unit": "degC",
+      "value_kind": "integer",
+      "values": [-40, 25]
+    }
+  ],
+  "series": [
+    {
+      "name": "S21",
+      "unit": null,
+      "value_kind": "complex",
+      "axes": ["frequency", "temperature"],
+      "shape": [3, 2],
+      "values": [
+        {"real": 1.0, "imag": 0.0},
+        {"real": 0.0, "imag": 1.0},
+        {"real": 3.0, "imag": 4.0},
+        {"real": -3.0, "imag": 4.0},
+        {"real": 0.5, "imag": -0.5},
+        {"real": -0.5, "imag": -0.5}
+      ]
+    },
+    {
+      "name": "gain",
+      "unit": "dB",
+      "value_kind": "real",
+      "axes": ["frequency"],
+      "shape": [3],
+      "values": [10.0, 11.5, 9.25]
+    },
+    {
+      "name": "run_label",
+      "unit": null,
+      "value_kind": "text",
+      "axes": [],
+      "shape": [],
+      "values": ["nominal"]
+    }
+  ]
+}

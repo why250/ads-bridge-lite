@@ -472,6 +472,57 @@ class LoaderInstaller:
             "The managed Addon uses a legacy startup path and requires a stopped-ADS repair.",
         )
 
+    def disable(self) -> LoaderInstallReport:
+        """Disable only the exact verified Addon registration while ADS is stopped."""
+
+        self._require_ads_stopped()
+        uid, home = self._remote_identity()
+        layout = LoaderLayout.from_profile(self._profile, client_id=self._client_id, user_home=home)
+        if self._installation_presence(layout) != "complete":
+            raise LoaderInstallError(
+                LoaderInstallErrorCode.CONTENT_MISMATCH,
+                "The fixed loader installation is absent or incomplete.",
+            )
+        state = self._read_activation(layout, expected_uid=uid)
+        artifact = build_loader_artifact(
+            self._profile,
+            client_id=self._client_id,
+            user_home=home,
+            initial_release_sha256=str(state["active_release_sha256"]),
+            source_file=self._source_file,
+        )
+        registration, registered_bytes = self._read_addon_registration(artifact, expected_uid=uid)
+        checked = self._check_artifact(artifact, expected_uid=uid, addon_xml_bytes=registered_bytes)
+        if registration is _AddonRegistrationKind.CURRENT_DISABLED:
+            return self._report("disable", LoaderInstallState.DISABLED, checked.activation, checked.startup)
+        if registration is not _AddonRegistrationKind.CURRENT_ENABLED:
+            raise LoaderInstallError(
+                LoaderInstallErrorCode.CONTENT_MISMATCH,
+                "The managed Addon uses a legacy startup path and was not disabled.",
+            )
+        disabled_bytes = _addon_xml_bytes(layout.package_init, enabled=False)
+        self._replace_exact_file(
+            layout.addon_xml_path,
+            registered_bytes,
+            disabled_bytes,
+            expected_uid=uid,
+        )
+        disabled_registration, disabled_registered_bytes = self._read_addon_registration(
+            artifact,
+            expected_uid=uid,
+        )
+        if disabled_registration is not _AddonRegistrationKind.CURRENT_DISABLED:
+            raise LoaderInstallError(
+                LoaderInstallErrorCode.INSTALL_FAILED,
+                "The managed Addon registration did not remain disabled.",
+            )
+        checked = self._check_artifact(
+            artifact,
+            expected_uid=uid,
+            addon_xml_bytes=disabled_registered_bytes,
+        )
+        return self._report("disable", LoaderInstallState.DISABLED, checked.activation, checked.startup)
+
     def uninstall(self) -> LoaderInstallReport:
         """Delete only an exact fully verified installation while ADS is stopped."""
 

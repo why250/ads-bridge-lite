@@ -1,9 +1,10 @@
-"""Command-line entry point for local reads and M2 lifecycle control."""
+"""Command-line entry point for reads, raw scripts, and lifecycle control."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import sys
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -36,8 +37,9 @@ from ads_bridge.loader_install import (
     LoaderInstallReport,
     loader_socket_path,
 )
+from ads_bridge.operations import MAX_SCRIPT_SOURCE_CODEPOINTS
 from ads_bridge.paging import CatalogFilter, CatalogPageRequest, SchematicFilter, SchematicPageRequest
-from ads_bridge.protocol import new_request_id
+from ads_bridge.protocol import ProtocolError, new_request_id
 from ads_bridge.results import ExecutionResult, ExecutionState
 from ads_bridge.status import DEFAULT_STATUS_TIMEOUT_SECONDS, LocalStatusReport, probe_local_status
 
@@ -45,7 +47,7 @@ DEFAULT_CONTROL_DIRECTORY = Path.home() / ".ads-bridge" / "control"
 DEFAULT_STATE_ROOT = Path.home() / ".ads-bridge" / "state"
 DEFAULT_SOURCE_DIRECTORY = Path(__file__).resolve().parent
 _LIFECYCLE_COMMANDS = ("init", "start", "stop", "restart", "status", "profile")
-_RUNTIME_MANAGEMENT_COMMANDS = ("install", "check", "uninstall")
+_RUNTIME_MANAGEMENT_COMMANDS = ("install", "check", "disable", "uninstall")
 _RUNTIME_ENDPOINT_COMMANDS = ("status", "activate", "rollback")
 _LOCAL_READ_OPERATIONS = {
     "session": "session.inspect",
@@ -118,6 +120,27 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Maximum entries returned in each schematic section",
     )
     schematic.add_argument("--cursor", help="Opaque schematic pagination cursor")
+    script = commands.add_parser("script", help="Execute raw source through an established SSH forwarding")
+    script_commands = script.add_subparsers(dest="script_command", required=True)
+    script_execute = script_commands.add_parser(
+        "execute",
+        help="Execute one explicit Python or AEL source file and emit a formal JSON result",
+    )
+    script_execute.add_argument("--profile", dest="profile_name", help="Exact case-sensitive profile name")
+    script_execute.add_argument("--config", dest="config_path", help="Explicit bridge .env configuration path")
+    script_execute.add_argument("--language", required=True, choices=("python", "ael"))
+    source = script_execute.add_mutually_exclusive_group(required=True)
+    source.add_argument("--file", type=Path, dest="source_file", help="Explicit UTF-8 source file")
+    source.add_argument("--stdin", action="store_true", help="Read UTF-8 source from standard input")
+    script_execute.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_LOCAL_TIMEOUT_SECONDS,
+        dest="timeout_seconds",
+        help=f"Transport timeout in seconds (default: {DEFAULT_LOCAL_TIMEOUT_SECONDS:g})",
+    )
+    script_execute.add_argument("--deadline-ms", type=int, help="Explicit bounded host execution deadline")
+    script_execute.add_argument("--request-id", help="Canonical request ID; the CLI never retries automatically")
     lifecycle_options = argparse.ArgumentParser(add_help=False)
     lifecycle_options.add_argument("--profile", dest="profile_name", help="Exact case-sensitive profile name")
     lifecycle_options.add_argument("--config", dest="config_path", help="Explicit bridge .env configuration path")
@@ -157,7 +180,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--expected-current-release",
         help="CAS precondition required when a loader upgrade must migrate the active release",
     )
-    for command in ("check", "uninstall"):
+    for command in ("check", "disable", "uninstall"):
         runtime_commands.add_parser(
             command,
             parents=[lifecycle_options],
@@ -348,6 +371,82 @@ def _run_local_read(arguments: argparse.Namespace) -> int:
     return exit_code
 
 
+def _read_script_source(arguments: argparse.Namespace) -> str:
+    if arguments.stdin:
+        source = sys.stdin.read(MAX_SCRIPT_SOURCE_CODEPOINTS + 1)
+    else:
+        source_file: Path = arguments.source_file
+        with source_file.open("r", encoding="utf-8", newline="") as stream:
+            source = stream.read(MAX_SCRIPT_SOURCE_CODEPOINTS + 1)
+    if len(source) > MAX_SCRIPT_SOURCE_CODEPOINTS:
+        raise ValueError("script source exceeds the protocol code-point limit")
+    return source
+
+
+def _run_script_execute(arguments: argparse.Namespace) -> int:
+    request_id: str | None = None
+    try:
+        request_id = _local_request_id(arguments.request_id)
+        source = _read_script_source(arguments)
+    except (OSError, TypeError, UnicodeError, ValueError):
+        result = _read_failure(
+            "script.execute",
+            request_id,
+            "INVALID_REQUEST",
+            "Raw script source or request identity is invalid.",
+        )
+        _print_execution_result(result)
+        return 2
+    try:
+        profile = load_profile(arguments.profile_name, config_path=arguments.config_path)
+        if profile.local_port is None:
+            raise ValueError("script execution requires a configured local forwarding port")
+    except (ConfigurationError, OSError, TypeError, ValueError):
+        result = _read_failure(
+            "script.execute",
+            request_id,
+            "INVALID_REQUEST",
+            "Raw script profile or forwarding configuration is invalid.",
+        )
+        _print_execution_result(result)
+        return 2
+    try:
+        client = ForwardedAdsClient(profile.local_port, timeout_seconds=arguments.timeout_seconds)
+        result = client.execute_script(
+            arguments.language,
+            source,
+            deadline_ms=arguments.deadline_ms,
+            request_id=request_id,
+        )
+        exit_code = 0 if result.ok else 1
+    except EndpointUnavailableError:
+        result = _read_failure(
+            "script.execute",
+            request_id,
+            "ENDPOINT_UNAVAILABLE",
+            "The configured raw script endpoint is unavailable.",
+        )
+        exit_code = 1
+    except (ProtocolError, TypeError, ValueError):
+        result = _read_failure(
+            "script.execute",
+            request_id,
+            "INVALID_REQUEST",
+            "Raw script transport timeout, deadline, language, or payload is invalid.",
+        )
+        exit_code = 2
+    except ResponseProtocolError:
+        result = _read_failure(
+            "script.execute",
+            request_id,
+            "INTERNAL_ERROR",
+            "The raw script endpoint returned an invalid structured response.",
+        )
+        exit_code = 1
+    _print_execution_result(result)
+    return exit_code
+
+
 def _lifecycle_failure(
     command: str,
     error: LifecycleError,
@@ -522,6 +621,8 @@ def _run_runtime(arguments: argparse.Namespace) -> int:
                 )
             elif command == "check":
                 report = installer.check()
+            elif command == "disable":
+                report = installer.disable()
             elif command == "uninstall":
                 report = installer.uninstall()
             else:  # pragma: no cover - argparse owns the command set
@@ -614,6 +715,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return report.exit_code
     if arguments.command == "local" and arguments.local_command in _LOCAL_READ_OPERATIONS:
         return _run_local_read(arguments)
+    if arguments.command == "script" and arguments.script_command == "execute":
+        return _run_script_execute(arguments)
     if arguments.command in _LIFECYCLE_COMMANDS:
         return _run_lifecycle(arguments)
     if arguments.command == "runtime":

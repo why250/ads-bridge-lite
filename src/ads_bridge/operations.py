@@ -12,6 +12,7 @@ from typing import Final
 from ads_bridge.schema import (
     EMPTY_OBJECT_SCHEMA,
     BooleanSchema,
+    EnumStringSchema,
     IntegerSchema,
     NullableSchema,
     ObjectSchema,
@@ -23,6 +24,7 @@ from ads_bridge.schema import (
 MIN_DEADLINE_MS: Final = 100
 MAX_DEADLINE_MS: Final = 30_000
 MAX_SCHEMATIC_ITEMS: Final = 500
+MAX_SCRIPT_SOURCE_CODEPOINTS: Final = 16_384
 _OPERATION_NAME_PATTERN: Final = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
 
 
@@ -155,6 +157,12 @@ _RUNTIME_ACTIVATE_SCHEMA = ObjectSchema(
         "expected_current_release": StringSchema(64, StringFormat.SHA256),
     }
 )
+_SCRIPT_EXECUTE_SCHEMA = ObjectSchema(
+    properties={
+        "language": EnumStringSchema(frozenset({"ael", "python"})),
+        "source": StringSchema(MAX_SCRIPT_SOURCE_CODEPOINTS),
+    }
+)
 
 DEFAULT_OPERATION_REGISTRY = OperationRegistry(
     (
@@ -176,13 +184,22 @@ DEFAULT_OPERATION_REGISTRY = OperationRegistry(
     )
 )
 
+RAW_DEMO_OPERATION_REGISTRY = OperationRegistry(
+    (
+        *DEFAULT_OPERATION_REGISTRY.values(),
+        OperationSpec("script.execute", RiskLevel.RUN, 10_000, True, _SCRIPT_EXECUTE_SCHEMA),
+    )
+)
+
 
 __all__ = [
     "DEFAULT_OPERATION_REGISTRY",
     "MAX_DEADLINE_MS",
     "MAX_SCHEMATIC_ITEMS",
+    "MAX_SCRIPT_SOURCE_CODEPOINTS",
     "MIN_DEADLINE_MS",
     "OperationRegistry",
     "OperationSpec",
+    "RAW_DEMO_OPERATION_REGISTRY",
     "RiskLevel",
 ]

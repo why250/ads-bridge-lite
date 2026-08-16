@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import atexit
+import errno
 import os
+import socket
 import stat
 import threading
 import time
@@ -17,6 +20,7 @@ from ads_bridge._json import JSONValue
 from ads_bridge._request_cache import RequestCache
 from ads_bridge.dispatcher import MainThreadDispatcher, OperationHandler
 from ads_bridge.errors import BridgeError
+from ads_bridge.operations import DEFAULT_OPERATION_REGISTRY, OperationRegistry
 from ads_bridge.protocol import MAX_REQUEST_BYTES, ProtocolError, RequestEnvelope, decode_request
 from ads_bridge.results import ExecutionResult, ExecutionState, ResultValidationError, encode_result
 
@@ -24,6 +28,7 @@ QT_BACKEND: Final = "PySide2.QLocalServer+Qt.QueuedConnection"
 MAX_UNIX_SOCKET_PATH_BYTES: Final = 100
 MAX_ENDPOINT_CONNECTIONS: Final = 16
 MAX_PENDING_REQUESTS: Final = 8
+_STALE_PROBE_TIMEOUT_SECONDS: Final = 0.25
 
 
 class AddonEndpoint(Protocol):
@@ -76,6 +81,77 @@ class _PendingRequest:
     request: RequestEnvelope
     connection_key: int
     received_at: float
+
+
+@dataclass(frozen=True)
+class _FileIdentity:
+    device: int
+    inode: int
+
+
+@dataclass
+class _EndpointProcessLock:
+    path: str
+    descriptor: int
+    identity: _FileIdentity
+    _fcntl: Any
+    _released: bool = False
+
+    @classmethod
+    def acquire(cls, socket_path: str) -> _EndpointProcessLock:
+        """Lock the private endpoint directory without following links."""
+
+        getuid = getattr(os, "getuid", None)
+        nofollow = getattr(os, "O_NOFOLLOW", None)
+        directory_flag = getattr(os, "O_DIRECTORY", None)
+        if getuid is None or nofollow is None or directory_flag is None:
+            raise RuntimeError("endpoint process locking requires POSIX directory locks")
+        fcntl_module = import_module("fcntl")
+        lock_path = str(Path(socket_path).parent)
+        descriptor = os.open(lock_path, os.O_RDONLY | nofollow | directory_flag | getattr(os, "O_CLOEXEC", 0))
+        try:
+            metadata = os.fstat(descriptor)
+            path_metadata = os.lstat(lock_path)
+            identity = _FileIdentity(metadata.st_dev, metadata.st_ino)
+            if (
+                not stat.S_ISDIR(metadata.st_mode)
+                or metadata.st_uid != getuid()
+                or stat.S_IMODE(metadata.st_mode) != 0o700
+                or _FileIdentity(path_metadata.st_dev, path_metadata.st_ino) != identity
+            ):
+                raise RuntimeError("endpoint lock must be an owned mode-0700 directory")
+            try:
+                fcntl_module.flock(descriptor, fcntl_module.LOCK_EX | fcntl_module.LOCK_NB)
+            except OSError as exc:
+                if exc.errno in {errno.EACCES, errno.EAGAIN}:
+                    raise RuntimeError("another process holds the endpoint lock") from None
+                raise
+            process_lock = cls(lock_path, descriptor, identity, fcntl_module)
+            process_lock.assert_path_identity()
+            return process_lock
+        except BaseException:
+            os.close(descriptor)
+            raise
+
+    def assert_path_identity(self) -> None:
+        """Refuse a lock pathname replaced after the descriptor was opened."""
+
+        if self._released:
+            raise RuntimeError("endpoint process lock is already released")
+        metadata = os.lstat(self.path)
+        if _FileIdentity(metadata.st_dev, metadata.st_ino) != self.identity:
+            raise RuntimeError("endpoint lock path identity changed")
+
+    def release(self) -> None:
+        """Release this process's lock while preserving the persistent lock file."""
+
+        if self._released:
+            return
+        try:
+            self._fcntl.flock(self.descriptor, self._fcntl.LOCK_UN)
+        finally:
+            os.close(self.descriptor)
+            self._released = True
 
 
 @dataclass(slots=True)
@@ -190,8 +266,8 @@ def probe_qt_capability() -> dict[str, JSONValue]:
     }
 
 
-def validate_socket_path(socket_path: str) -> str:
-    """Validate an absent Unix socket path under an owned mode-0700 directory."""
+def _validate_socket_parent(socket_path: str) -> str:
+    """Validate a Unix socket path and its private parent directory."""
 
     if not isinstance(socket_path, str) or not socket_path.startswith("/"):
         raise ValueError("socket_path must be an absolute Unix path")
@@ -204,24 +280,80 @@ def validate_socket_path(socket_path: str) -> str:
     metadata = os.lstat(parent)
     if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != getuid():
         raise ValueError("socket parent must be an owned non-symlink directory")
-    if stat.S_IMODE(metadata.st_mode) & 0o077:
-        raise ValueError("socket parent must not grant group or other access")
+    if stat.S_IMODE(metadata.st_mode) != 0o700:
+        raise ValueError("socket parent must be an owned mode-0700 directory")
+    return socket_path
+
+
+def validate_socket_path(socket_path: str) -> str:
+    """Validate an absent Unix socket path under an owned mode-0700 directory."""
+
+    _validate_socket_parent(socket_path)
     if os.path.lexists(socket_path):
         raise RuntimeError("refusing to replace an existing or stale endpoint path")
     return socket_path
 
 
-def _remove_owned_socket(socket_path: str) -> bool:
-    if not os.path.lexists(socket_path):
-        return False
+def _owned_socket_identity(socket_path: str) -> _FileIdentity:
+    """Return the identity of a tightly constrained private endpoint socket."""
+
     getuid = getattr(os, "getuid", None)
     if getuid is None:
         raise RuntimeError("cannot verify Unix socket owner on this host")
     metadata = os.lstat(socket_path)
-    if not stat.S_ISSOCK(metadata.st_mode) or metadata.st_uid != getuid():
-        raise RuntimeError("refusing to remove an endpoint path that is not an owned Unix socket")
+    parent_metadata = os.lstat(Path(socket_path).parent)
+    if (
+        not stat.S_ISSOCK(metadata.st_mode)
+        or metadata.st_uid != getuid()
+        or metadata.st_nlink != 1
+        or stat.S_IMODE(metadata.st_mode) != 0o600
+        or metadata.st_dev != parent_metadata.st_dev
+    ):
+        raise RuntimeError("endpoint path is not an owned mode-0600 single-link Unix socket")
+    return _FileIdentity(metadata.st_dev, metadata.st_ino)
+
+
+def _remove_exact_owned_socket(socket_path: str, identity: _FileIdentity) -> bool:
+    """Remove only the exact private socket inode previously bound by this process."""
+
+    if not os.path.lexists(socket_path):
+        return False
+    if _owned_socket_identity(socket_path) != identity:
+        raise RuntimeError("refusing to remove an endpoint path whose identity changed")
     os.unlink(socket_path)
     return True
+
+
+def _probe_stale_socket(socket_path: str) -> None:
+    """Return only when a validated socket has no listening Unix peer."""
+
+    unix_family = getattr(socket, "AF_UNIX", None)
+    if unix_family is None:
+        raise RuntimeError("Unix socket probing is unavailable on this host")
+    probe = socket.socket(unix_family, socket.SOCK_STREAM)
+    probe.settimeout(_STALE_PROBE_TIMEOUT_SECONDS)
+    try:
+        probe.connect(socket_path)
+    except OSError as exc:
+        if exc.errno == errno.ECONNREFUSED:
+            return
+        raise RuntimeError(f"cannot prove existing endpoint is stale: errno {exc.errno}") from None
+    else:
+        raise RuntimeError("refusing to replace an endpoint path with a live listener")
+    finally:
+        probe.close()
+
+
+def _recover_stale_socket(socket_path: str, process_lock: _EndpointProcessLock) -> bool:
+    """Recover a dead endpoint only while holding its unchanged process lock."""
+
+    process_lock.assert_path_identity()
+    if not os.path.lexists(socket_path):
+        return False
+    identity = _owned_socket_identity(socket_path)
+    _probe_stale_socket(socket_path)
+    process_lock.assert_path_identity()
+    return _remove_exact_owned_socket(socket_path, identity)
 
 
 class _QtLocalEndpoint:
@@ -240,49 +372,68 @@ class _QtLocalEndpoint:
             raise RuntimeError("Qt endpoint must be created from the ADS GUI thread")
         if dispatcher.gui_thread_id != threading.get_ident():
             raise RuntimeError("dispatcher GUI thread does not match endpoint creation thread")
-        self.socket_path = validate_socket_path(socket_path)
+        self.socket_path = _validate_socket_parent(socket_path)
         self._dispatcher = dispatcher
         self._connections: dict[int, _ConnectionState] = {}
         self._admission = _EndpointAdmission()
         self._request_cache = RequestCache()
         self._closed = False
         self._response_count = 0
+        self._socket_identity: _FileIdentity | None = None
+        self._process_lock = _EndpointProcessLock.acquire(self.socket_path)
+        self._atexit_registered = False
 
-        endpoint = self
-        runtime_object = self._runtime
-
-        class _QueuedReceiver(runtime_object.QObject):  # type: ignore[misc, name-defined]
-            dispatch_requested = runtime_object.Signal(object)
-
-            def __init__(self) -> None:
-                super().__init__()
-                self.dispatch_requested.connect(self._deliver, runtime_object.Qt.QueuedConnection)
-
-            @runtime_object.Slot(object)  # type: ignore[untyped-decorator]
-            def _deliver(self, pending: _PendingRequest) -> None:
-                endpoint._execute_pending(pending)
-
-        self._receiver = _QueuedReceiver()
-        self._server = self._runtime.QLocalServer(self._receiver)
-        if not hasattr(self._runtime.QLocalServer, "UserAccessOption"):
-            raise RuntimeError("QLocalServer UserAccessOption is unavailable")
-        self._server.setSocketOptions(self._runtime.QLocalServer.UserAccessOption)
-        self._server.newConnection.connect(self._accept_connections)
-        if not self._server.listen(self.socket_path):
-            raise RuntimeError(f"QLocalServer listen failed: {str(self._server.errorString())[:256]}")
         try:
+            _recover_stale_socket(self.socket_path, self._process_lock)
+            endpoint = self
+            runtime_object = self._runtime
+
+            class _QueuedReceiver(runtime_object.QObject):  # type: ignore[misc, name-defined]
+                dispatch_requested = runtime_object.Signal(object)
+
+                def __init__(self) -> None:
+                    super().__init__()
+                    self.dispatch_requested.connect(self._deliver, runtime_object.Qt.QueuedConnection)
+
+                @runtime_object.Slot(object)  # type: ignore[untyped-decorator]
+                def _deliver(self, pending: _PendingRequest) -> None:
+                    endpoint._execute_pending(pending)
+
+            self._receiver = _QueuedReceiver()
+            self._server = self._runtime.QLocalServer(self._receiver)
+            if not hasattr(self._runtime.QLocalServer, "UserAccessOption"):
+                raise RuntimeError("QLocalServer UserAccessOption is unavailable")
+            self._server.setSocketOptions(self._runtime.QLocalServer.UserAccessOption)
+            self._server.newConnection.connect(self._accept_connections)
+            if not self._server.listen(self.socket_path):
+                raise RuntimeError(f"QLocalServer listen failed: {str(self._server.errorString())[:256]}")
             os.chmod(self.socket_path, 0o600)
-            metadata = os.lstat(self.socket_path)
-            getuid = getattr(os, "getuid", None)
-            if getuid is None or not stat.S_ISSOCK(metadata.st_mode) or metadata.st_uid != getuid():
-                raise RuntimeError("endpoint path is not an owned Unix socket")
-            if stat.S_IMODE(metadata.st_mode) != 0o600:
-                raise RuntimeError("endpoint Unix socket mode is not 0600")
+            self._socket_identity = _owned_socket_identity(self.socket_path)
+            self._process_lock.assert_path_identity()
+            self._application.aboutToQuit.connect(self._stop_on_application_quit)
+            atexit.register(self._cleanup_on_process_exit)
+            self._atexit_registered = True
         except BaseException:
-            self._server.close()
-            _remove_owned_socket(self.socket_path)
+            server = getattr(self, "_server", None)
+            if server is not None:
+                server.close()
+            if self._socket_identity is not None:
+                with suppress(RuntimeError, OSError):
+                    _remove_exact_owned_socket(self.socket_path, self._socket_identity)
+            self._process_lock.release()
             raise
-        self._application.aboutToQuit.connect(self._stop_on_application_quit)
+
+    def _cleanup_on_process_exit(self) -> None:
+        """Best-effort exact cleanup for hosts that skip the Qt quit signal."""
+
+        try:
+            if self._socket_identity is not None:
+                self._process_lock.assert_path_identity()
+                _remove_exact_owned_socket(self.socket_path, self._socket_identity)
+        except (OSError, RuntimeError):
+            pass
+        finally:
+            self._process_lock.release()
 
     @property
     def running(self) -> bool:
@@ -456,11 +607,19 @@ class _QtLocalEndpoint:
             state.socket.deleteLater()
             self._admission.connection_closed()
         self._server.close()
-        _remove_owned_socket(self.socket_path)
-        self._request_cache.clear()
-        with suppress(RuntimeError, TypeError):
-            self._application.aboutToQuit.disconnect(self._stop_on_application_quit)
-        self._closed = True
+        if self._atexit_registered:
+            atexit.unregister(self._cleanup_on_process_exit)
+            self._atexit_registered = False
+        try:
+            self._process_lock.assert_path_identity()
+            if self._socket_identity is not None:
+                _remove_exact_owned_socket(self.socket_path, self._socket_identity)
+        finally:
+            self._process_lock.release()
+            self._request_cache.clear()
+            with suppress(RuntimeError, TypeError):
+                self._application.aboutToQuit.disconnect(self._stop_on_application_quit)
+            self._closed = True
         return {
             "running": False,
             "already_stopped": False,
@@ -538,29 +697,38 @@ class AddonLifecycle:
         self._endpoint_factory = _QtLocalEndpoint if endpoint_factory is None else endpoint_factory
         self._endpoint: AddonEndpoint | None = None
         self._handler_fingerprint: tuple[tuple[str, int], ...] | None = None
+        self._registry: OperationRegistry | None = None
 
     def start(
         self,
         socket_path: str,
         handlers: Mapping[str, OperationHandler],
         *,
+        registry: OperationRegistry = DEFAULT_OPERATION_REGISTRY,
         runtime_identity: Mapping[str, JSONValue] | None = None,
     ) -> dict[str, JSONValue]:
         """Start once, allow exact duplicate starts, and reject replacement."""
 
+        if not isinstance(registry, OperationRegistry):
+            raise TypeError("Addon registry must be an OperationRegistry")
         fingerprint = tuple(sorted((name, id(handler)) for name, handler in handlers.items()))
         if self._endpoint is not None and self._endpoint.running:
-            if self._endpoint.socket_path != socket_path or self._handler_fingerprint != fingerprint:
+            if (
+                self._endpoint.socket_path != socket_path
+                or self._handler_fingerprint != fingerprint
+                or self._registry is not registry
+            ):
                 raise RuntimeError("another Addon endpoint configuration is already running")
             status = self._endpoint.status()
             status["already_running"] = True
             return status
-        dispatcher = MainThreadDispatcher(handlers, runtime_identity=runtime_identity)
+        dispatcher = MainThreadDispatcher(handlers, registry=registry, runtime_identity=runtime_identity)
         endpoint = self._endpoint_factory(socket_path, dispatcher)
         if not endpoint.running:
             raise RuntimeError("Addon endpoint factory returned a stopped endpoint")
         self._endpoint = endpoint
         self._handler_fingerprint = fingerprint
+        self._registry = registry
         status = endpoint.status()
         status["already_running"] = False
         return status
@@ -602,6 +770,7 @@ class AddonLifecycle:
         result = endpoint.stop()
         self._endpoint = None
         self._handler_fingerprint = None
+        self._registry = None
         return result
 
 
@@ -612,11 +781,17 @@ def start_addon(
     socket_path: str,
     handlers: Mapping[str, OperationHandler],
     *,
+    registry: OperationRegistry = DEFAULT_OPERATION_REGISTRY,
     runtime_identity: Mapping[str, JSONValue] | None = None,
 ) -> dict[str, JSONValue]:
     """Start the process-wide Qt Addon endpoint from the ADS GUI thread."""
 
-    return _ADDON_LIFECYCLE.start(socket_path, handlers, runtime_identity=runtime_identity)
+    return _ADDON_LIFECYCLE.start(
+        socket_path,
+        handlers,
+        registry=registry,
+        runtime_identity=runtime_identity,
+    )
 
 
 def queue_gui_callback(callback: Callable[[], None]) -> GuiCallbackHandle:

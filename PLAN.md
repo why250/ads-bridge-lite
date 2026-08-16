@@ -1,479 +1,303 @@
 # ads-bridge-lite 任务状态计划
 
-> 本文件是跨对话、跨窗口协作的**唯一任务状态源**。所有任务 checkbox、当前/下一任务、活跃认领、依赖和阶段门只在这里维护。
-> 分域文档只定义范围与验收，不得维护任务状态；冻结归档只用于追溯，不得作为当前状态依据。
-> 最后更新：2026-08-10
+> 本文件是当前任务状态的唯一来源。历史的受限 typed-API 路线已原样归档为
+> [2026-08-15 raw bridge 重定向前计划](docs/plan/archive/plan-before-raw-bridge-2026-08-15.md)。
+> 本计划以“先跑通远程原生脚本执行桥”为主线；长期产品化能力不阻塞当前交付。
+> 最后更新：2026-08-15
 
-## 接管时的最小阅读顺序
+## 项目目标
 
-1. 完整读取本文件。
-2. 完整读取“当前任务”链接的一个分域规格文档。
-3. 仅在该规格明确引用时读取相关决策、风险、历史证据或参考对照。
-4. `README.md` 仅在安装、迁移、公开 CLI/Python API、示例或用户文档任务中完整重读。
-5. 历史归档默认不读；只有回归调查、证据审计或恢复旧环境时才按链接读取相关段落。
+让本地 Python 程序或 AI Agent 通过 SSH，调用一个已经运行的 ADS GUI 进程，并在该进程的现有 GUI/
+设计上下文中执行 ADS 原生 Python 脚本，取得可诊断的执行结果。AEL 只在官方进程内入口得到验证后加入；
+入口不足时明确报告 `unsupported`，不阻塞 Python 主路径。
 
-## 当前接力状态
+本项目参考 `virtuoso-bridge-lite` 的架构和能力分类，但不复制其模块、API 或 ADS 未验证的语义。ADS
+入口必须由 ADS 2025 Help、安装源码或隔离 live fixture 证实。
+
+## 当前交付：Python Raw Bridge Demo（D0）
+
+### 当前状态
 
 | 字段 | 当前值 |
 | --- | --- |
-| 当前阶段 | M4：正式手工 attach 与第一个安全写闭环 |
-| 当前任务 | M4-00：把每个 ADS 进程一次的手工 Console attach 固化为稳定、正式支持的启动方式 |
-| 当前规格 | [M4 手工 attach 与第一个安全写闭环](docs/plan/m4-loader-and-safe-write.md) |
-| 当前状态 | `IN PROGRESS`；用户已确认手工 Console attach 为正式基线，自动 Addon/verified activation/原子升级降为以后可选增强；现有 loader 研究和代码保留但不作为当前 gate |
-| 下一任务 | 固定并离线验证幂等 manual bootstrap；准备 stopped-ADS 精确移除/禁用本工具自动注册的迁移；随后验收干净启动、用户一次 attach、endpoint/health/M3 read smoke |
-| 阻塞 | 离线准备无阻塞；只有最终进程内 attach 需要用户执行一条固定 Console 命令，agent 不控制 Console |
-| 活跃认领 | M4-00；当前窗口/Codex |
-| 最近完成 | 启动策略已收缩：手工 attach 正式支持，自动 Addon 与完整 release lifecycle 不再阻塞功能开发 |
-| 最近验证 | 既有手工 bootstrap 已在真实 ADS GUI Python 中多次建立 owner-only endpoint，并完成 health/M3 read smoke；自动 Addon 最新失败保留为后续诊断证据 |
+| 当前阶段 | R0：远程原生脚本执行闭环 |
+| 当前任务 | R0：Raw Script Bridge MVP 已交付 |
+| 状态 | `COMPLETE`；R0-01..R0-06、最终回归、live evidence 与 endpoint cleanup 全部完成 |
+| 已有基线 | 已可 SSH 到已运行 ADS，经 owner-only Qt local socket 在 ADS GUI thread 执行五个只读 operation；已具备 manual attach、profile、tunnel、部署和结构化读取 |
+| 已知阻塞 | 无；R1 及安全策略产品化均为后续任务，不属于本次 demo 交付 |
+| 不做 | D0 不做 AEL、CLI、完整 facade、stdout/stderr 捕获、context selector、设计写入、restart 验收或完整安全产品能力 |
 
-## 协作与状态协议
+### D0 完成定义
 
-### 开始任务前
+在用户手工 attach 且显式启用 raw demo 的 ADS GUI 进程中，本地 Python 经现有 SSH tunnel 提交一段
+Python source；source 在既有 Qt GUI-thread dispatcher 中执行，通过约定的 `bridge_result` 返回
+JSON-compatible 值，语法错误或运行异常以结构化错误返回。真实 live smoke 只读取当前 ADS/workspace，
+不修改或保存设计。
 
-1. 按最小阅读顺序确认当前状态、依赖和规格。
-2. 运行 `git status --short`；保留现有个人配置、删除项、`.gitignore`、`prompt/*` 和其他未归属改动。
-3. 只选择第一个依赖已满足、未完成、未被认领的任务。
-4. 先在“活跃认领”登记任务、窗口、时间和修改范围，再实现；一个窗口默认只认领一个任务。
-5. 不使用 restore/reset 覆盖既有修改，不使用 `git add .`，不修改其他窗口声明的范围。
+### 开发期不可省略的底线
 
-### 完成任务时
-
-1. 运行任务规格定义的离线、静态和必要 live 验收。
-2. 将简短证据或证据文档链接写入本文件的“最近工作记录”。
-3. 只有验收通过才将 `- [ ]` 改为 `- [x]`；编码完成不等于任务完成。
-4. 清除认领，更新当前/下一任务和阶段进度；失败保持未勾选并记录解除条件。
-
-### 状态约定
-
-| 表示 | 含义 |
-| --- | --- |
-| `- [ ]` | 未开始、进行中或阻塞；结合当前状态/认领判断 |
-| `- [x]` | 验收通过，证据已记录 |
-| `PLAN REVIEW` | 只允许评审或重构计划；用户确认前不得实现 |
-| `IN PROGRESS` | 已在活跃认领登记并执行 |
-| `BLOCKED` | 无法继续，必须写明原因和解除条件 |
-| `READY` | 依赖已满足且可认领 |
-| `DEFERRED` | 不进入当前依赖链，到指定阶段才评估 |
-
-## 全局安全与行为不变量
-
-- `PLAN.md` 是唯一任务状态源；分域规格不得出现任务 checkbox、活跃认领或“当前任务”副本。
-- 生产 Bridge、loader、Automation Worker 和 Simulator Worker 永久不提供 raw Python/AEL、任意模块/路径导入或任意 shell。
-- Agent 不控制生产 ADS Interactive Python Console，也不通过键鼠自动化向 Console 粘贴代码。
-- 正式手工 attach 由用户在每个新 ADS 进程中执行一次固定、文档化 bootstrap；这不是远程 raw execution 通道。
-- 新生产能力只能通过 typed、allowlisted、bounded、auditable、fail-closed operation 增加。
-- GUI DE/UI 调用串行进入 ADS GUI thread；client timeout 不得宣称 running host task 已取消。
-- RPC 只绑定 user-owned endpoint/loopback，远程统一经受验证 SSH/profile 通道。
-- 设计 write/save/destructive 操作必须有明确 target、risk class、preview/precondition、save boundary、审计和恢复证据。
-- 不在用户当前设计上做破坏性测试；live mutation 只使用 disposable、专用测试 workspace。
-- M8-08 只能评估完全隔离的 break-glass 通道，允许 `NO-GO`，不得复用生产 endpoint、ADS 进程、身份、凭据或用户设计。
-- ADS 行为以 ADS2025 Help RAG、ADS 2025 安装源码和隔离 live fixture 为证据；不得未经验证复制 Virtuoso 语义。
-
-详细决策与风险：[决策、知识来源与风险](docs/plan/decisions-and-risks.md)。
-
-## 活跃认领
-
-| 任务 | 窗口/负责人 | 开始时间 | 修改范围 | 备注 |
-| --- | --- | --- | --- | --- |
-| M4-00 | 当前窗口/Codex | 2026-08-09 18:41 +08:00 | `PLAN.md`、M4 规格/证据、manual bootstrap/CLI/tests；不清理既有 loader 资产 | 用户已确认手工 attach 正式化；G4-00 前不做设计写操作 |
+- 这是单用户、受控开发模式的任意代码执行能力，不承诺多用户、生产隔离或无人值守安全性。
+- endpoint 仍只绑定 ADS 用户私有 local socket；远程访问仍只经已验证的 SSH loopback forwarding。
+- 每个新 ADS 进程由用户执行一次固定 manual bootstrap；不通过键鼠向 ADS Console 自动粘贴脚本。自举与
+  远程执行的边界见 [说明](docs/notes/ads-gui-bridge-bootstrap-vs-remote-execution.zh-CN.md)。
+- 现有只读 manual attach 默认不注册 raw operation；D0 使用名称和行为都明确的独立 opt-in bootstrap。
+- `script.execute` 标记为 `RUN`。D0 验收脚本虽然只读，但该 operation 本质上仍可执行任意 ADS 内嵌 Python，
+  不能把“只读 smoke”误解为技术沙箱。
+- 脚本必须由调用方显式提交；不在后台自动执行、重放或从未声明路径自动加载。
+- GUI 调用仍串行进入 ADS GUI thread。客户端超时只表示结果未知，不宣称 ADS 已取消脚本。
+- D0 复用现有 request/response、UTF-8 和 deadline 上限；CLI、持久日志、审计以及 stdout/stderr 捕获后置。
+- live 写入只用专用 disposable workspace，不修改用户设计；这是 MVP 验收约束，不是完整的 preview/rollback 产品。
+- 若 AEL 没有可证实的官方进程内入口，返回明确 `unsupported`；不得以模拟键盘、Console 粘贴或猜测 API 替代。
 
 ## 阶段总览
 
 - [x] F0：ADS 2025 可行性调查
 - [x] M0：现有 ADS GUI 的只读 RPC 闭环
-- [x] H0：M0 交接与新环境迁移准备
+- [x] H0：M0 交接与环境迁移准备
 - [x] M1：协议、结果模型与本地 Bridge
 - [x] M2：SSH tunnel、部署、profile 与生命周期
 - [x] M3：session/workspace/schematic 结构化读取
-- [ ] M4：正式手工 attach 与第一个安全写闭环
-- [ ] M4A：ADS design authoring、library/symbol 与 netlist interchange
-- [ ] M4B：ADS layout authoring 与 stream interchange
-- [ ] M5：hpeesofsim、netlist 与 dataset 闭环
-- [ ] M5A：ADS-native simulation plan、sweep/corner/optimization 与 waveform
-- [ ] M6：artifact、日志、timeout、取消与作业恢复
-- [ ] M7：X11 窗口观察、截图与模态框恢复
-- [ ] M8：安全加固、CLI、Agent skills、文档与发布
+- [x] D0：Python Raw Bridge Demo
+- [x] R0：Raw Script Bridge MVP
+- [ ] R1：将重复脚本工作流按需封装为 typed ADS 操作（远期）
+- [ ] R2：仿真、数据、artifact 与作业恢复（远期）
+- [ ] R3：layout、窗口恢复与产品化（远期）
 
-最终能力边界和参考差距：[与 `virtuoso-bridge-lite` 的最终能力对照](docs/plan/reference-parity.md)。
+已完成阶段的证据见 [M0–M3 摘要](docs/plan/completed-m0-m3.md)。当前重定向前的所有 M4–M8
+任务、规格和研究实现均保留在归档计划及仓库中，未删除；它们不再是当前主线的前置条件。
 
-### 当前交付策略
+## D0：Python-only 远程执行最小闭环
 
-- 当前只承诺最近一个可运行闭环：先完成 M4-00 manual attach，再按顺序完成 M4 的单参数安全写。
-- M4A..M8 保留为长期 backlog，不自动认领、不反向成为当前 Bridge 可用性的前置条件；进入每个阶段前由用户重新确认优先级。
-- 未来阶段先实现一个可验收的最小 capability slice，再决定是否扩展；不为追求参考项目“大而全”而一次性实现整域。
+### D0-01：最小协议与 ADS Python adapter
 
-## 任务状态账本
+- [x] 在开发模式 registry 增加 `script.execute`，D0 只接受 `language="python"` 和显式 `source`，风险为
+  `RUN`；不改变默认只读 manual registry。
+- [x] 只通过独立、显式 opt-in 的 raw demo bootstrap 注册 handler，使正常 manual attach 继续保持五个只读
+  operation。
+- [x] 复用现有 request identity、UTF-8、request/response byte limit、deadline 和 GUI-thread dispatcher；
+  不增加后台线程、shell 或第二套传输。
+- [x] 在每次请求的独立 namespace 中 `compile`/`exec`；脚本显式导入 ADS 模块，并把返回值写入
+  `bridge_result`。
+- [x] 复用正式 `ExecutionResult` envelope：外层保留 `request_id`、status/execution state 和 `error`；成功
+  `data` 固定包含 schema、`language` 和 `result`。`bridge_result` 不是 JSON-compatible 值时明确失败。
+- [x] D0 不捕获 stdout/stderr，不承诺持久日志；timeout 延续 `completion_unknown`，不声称已取消宿主代码。
 
-### 已完成：F0、M0、H0
+验收：daemon-free tests 覆盖成功、语法错误、运行异常和 source 超限；response 可稳定 JSON 编码。已通过
+380 个 unit tests（7 skipped）、M0 46 tests、M1-00 12 tests、Ruff 90 files 和 strict mypy 87 files。
 
-详细证据：[M0–M3 已完成阶段摘要](docs/plan/completed-m0-m3.md)。
+### D0-02：本地 Python 与 SSH live smoke
 
-- [x] F0-01：分析参考项目的执行、传输、产物和知识面
-- [x] F0-02：通过 Virtuoso/ADS Help 建立能力映射
-- [x] F0-03：只读探测 ADS GUI、Python、仿真器、dataset 和 X11
-- [x] F0-04：形成架构、接口、风险和 M0 验收建议
-- [x] M0-01：冻结 M0 请求/响应与安全边界
-- [x] M0-02：实现最小 ADS Python Addon server
-- [x] M0-03：实现并隔离 `MainThreadDispatcher`
-- [x] M0-04：实现最小客户端和临时 SSH tunnel
-- [x] M0-05：完成 `health`/`capabilities` live test
-- [x] M0-06：完成 session 与 active schematic 只读检查
-- [x] M0-07：验证错误、deadline、串行和 clean shutdown
-- [x] M0-08：记录 M0 结论并决定生产 dispatcher 路径
-- [x] G0-01：ADS GUI 返回结构化 health
-- [x] G0-02：只读读取 workspace/window/schematic 摘要
-- [x] G0-03：listener 仅绑定 loopback
-- [x] G0-04：错误、deadline、串行、stop/restart 有证据
-- [x] G0-05：确认没有修改设计和数据文件
-- [x] H0-01：建立仓库入口和阅读顺序
-- [x] H0-02：建立 M0→M1 任务交接
-- [x] H0-03：建立新电脑/服务器迁移和配置清单
-- [x] H0-04：验收交接包
-- [x] H0-05：冻结 Git 基线并完成新环境联合验收
-- [x] GH0-01：交接、环境、配置和恢复步骤形成版本化文档
-- [x] GH0-02：交接包通过回归、链接和秘密检查
-- [x] GH0-03：维护者接受现存 Git/个人配置为可恢复基线
-- [x] GH0-04：新 ADS 服务器通过迁移手册 D-01..D-09
+- [x] 复用现有 `AdsClient`、profile 和 SSH tunnel，从本地 Python 直接提交请求；D0 不以新增 CLI 或完整
+  facade 为前置条件。
+- [x] 创建并完整复验隔离 release：bundle SHA-256
+  `aa588749f81263eb1d2e4f04d781a1a3c533d4ef81044fc13bf044905f884d97`，45 files，未让 ADS 加载。
+- [x] 将固定 bootstrap 部署到 owner-only 目录并复验：目录 UID 1000/mode `0700`，文件 UID 1000/mode
+  `0600`，SHA-256 `a20ac44fa164ef7a741a1e42d6e3096c39f7bc01e5b62af76aa7a1243dc162bd`。
+- [x] 用户在一个已运行 ADS 进程中执行一次 raw demo bootstrap；agent 不控制或粘贴 Console。
+- [x] 提交只读 source，读取 `de.is_pde_app()`、workspace 是否打开及 active workspace path，并通过
+  `bridge_result` 返回。
+- [x] 证明 source 实际运行于当前 ADS GUI 进程的既有 Qt GUI thread，结果或异常能回到本地调用方。
 
-### 已完成：M1、M2、M3
+验收：本地 Python 经 SSH 完成一次真实 ADS 只读调用，返回当前 ADS/workspace 的可解析结构化结果。
 
-- [x] M1-00：验证 Qt event-loop IPC 与 queued GUI slot
-- [x] M1-01：建立正式包、测试目录和开发配置
-- [x] M1-02：实现 protocol、request ID、registry 和 schema
-- [x] M1-03：实现统一结果、报告和错误分类
-- [x] M1-04：生产化 Addon lifecycle 与 dispatcher
-- [x] M1-05：实现 `AdsClient.local()`
-- [x] M1-06：实现 payload、deadline、队列和并发上限
-- [x] M1-07：覆盖协议、异常、timeout 和重复请求
-- [x] M1-08：提供 `ads-bridge local status`
-- [x] G1-01：daemon-free tests 覆盖核心协议和状态机
-- [x] G1-02：真实 ADS local smoke 可重复通过
-- [x] G1-03：导入包无网络、进程和文件写入副作用
-- [x] M2-01：实现配置发现、环境变量和大小写敏感 profile
-- [x] M2-02：实现 SSH runner、jump host 和 ControlMaster
-- [x] M2-03：实现隔离部署与远端 client/profile 目录
-- [x] M2-04：实现 local forwarding 和端口冲突处理
-- [x] M2-05：实现私有 state、stale 与远端身份校验
-- [x] M2-06：实现 lifecycle CLI
-- [x] M2-07：验证失败、断线和 stale state
-- [x] M2-08：记录并验证 IC_Server 文件传输策略
-- [x] G2-01：新本地进程可复用现有 tunnel/state
-- [x] G2-02：多 profile 的目录、端口和身份隔离
-- [x] G2-03：daemon/RPC 永不暴露到非 loopback
-- [x] M3-01：实现 session/window/workspace snapshot schema
-- [x] M3-02：实现 library/cell/view catalog 与精确引用
-- [x] M3-03：实现 schematic instances/nets/pins/parameters reader
-- [x] M3-04：实现 target 解析和歧义拒绝
-- [x] M3-05：实现过滤、分页、大小上限和摘要
-- [x] M3-06：实现稳定 JSON CLI 和 Python facade
-- [x] M3-07：建立真实 ADS fixture 与 parser tests
-- [x] G3-01：重复读取和正式 CLI 结果稳定可比较
-- [x] G3-02：结构化读取不依赖 GUI 视觉状态
-- [x] G3-03：不明确/不存在目标 fail closed 并返回有界候选
+### D0-03：回归与证据
 
-### M4：正式手工 attach 与第一个安全写闭环
+- [x] 复核默认 manual attach 仍只注册 `health`、`session.inspect`、`catalog.list`、
+  `schematic.inspect_active`、`schematic.inspect`。
+- [x] 运行现有五个只读 operation 的针对性回归，确认结果和错误语义不变。
+- [x] 记录 ADS/Python 版本、request identity、source digest、GUI thread 证据和脱敏结果。
+- [x] 在 live smoke 后关闭 raw demo endpoint 或随 ADS 正常退出，不把 D0 误标为生产安全能力。
 
-规格：[M4 手工 attach 与安全写](docs/plan/m4-loader-and-safe-write.md)。前置：M3/G3 已完成。
+验收：D0 live evidence 可复现；默认只读路径无回归；未修改、保存或生成 ADS 设计数据。
 
-- [ ] M4-00：正式化每个 ADS 进程一次的手工 Console attach — `IN PROGRESS`
-  - [x] M4-00A：完成 Addon autoload/lifecycle 与 threat-model 调查，证据保留供未来可选增强
-  - [x] M4-00B：完成 loader trust-root/install/check 离线实现，保留但移出当前生产 gate
-  - [x] M4-00C：完成 activate/status/rollback 离线实现，保留但移出当前生产 gate
-  - [ ] M4-00D：固定幂等 manual bootstrap，精确停用未验收自动注册，并完成 clean start、manual attach、health/M3 read smoke 与退出后再 attach 验收
-- [ ] M4-01：定义风险分类和 policy hook
-- [ ] M4-02：实现参数类型、单位、范围和目标校验
-- [ ] M4-03：实现显式 transaction/save boundary
-- [ ] M4-04：实现 dry-run/change preview
-- [ ] M4-05：实现单参数 modify/save/re-read
-- [ ] M4-06：验证失败不保存并记录 undo/rollback 边界
-- [ ] M4-07：建立专用 mutation 测试 workspace
-- [ ] G4-00：ADS 不再触发未验收自动 loader；每个新进程执行一次固定 bootstrap 后 endpoint/health/M3 read smoke 稳定，raw execution 关闭
-- [ ] G4-01：只修改精确目标和白名单字段
-- [ ] G4-02：保存后回读一致，失败不误报成功
-- [ ] G4-03：产物与变更可审计、可恢复
+Live evidence（2026-08-15）：ADS `ADS2025`、内嵌 Python `3.12.2`；workspace 只读结果为
+`/home/userone/Desktop/MyWorkspace_wrk`。主 smoke request ID 为
+`9ca3dd15-bbd4-42e9-9727-15226c9203df`，source SHA-256 为
+`8ca89eb7c4d6aa728a32c3f37ea06b0edb7957c671d53e12da9e7926384a14b9`；script、dispatcher GUI 与
+Qt slot thread ID 均为 `140200546966976`。版本取证 request ID 为
+`9d941651-cda6-438f-9373-d3b189d8314f`，source SHA-256 为
+`bf497bc7b79f8e23a7db7778c6575fda9d733fab96cc32dc07906b4e9c04b2b0`。两次临时 SSH forwarding
+均已取消，ControlMaster 已关闭，本地 `127.0.0.1:48766` 无 listener。
+用户随后在 ADS GUI thread 调用正式 `stop_addon()`，返回 `running=false`、`already_stopped=false`、
+`response_count=2`；只读 SSH 复验确认远端 socket 不存在。
 
-### M4A：logical design authoring
+## R0：远程原生脚本执行闭环
 
-规格：[M4A design authoring](docs/plan/m4a-design-authoring.md)。前置：M4/G4 全部通过。
+### R0 完成定义
 
-- [ ] M4A-01：锁定 library/schematic/symbol/netlist capability matrix
-- [ ] M4A-02：实现 library/cell/view/category/technology typed lifecycle
-- [ ] M4A-03：实现 schematic instance/pin/wire/net/label/parameter authoring
-- [ ] M4A-04：实现 batch change set、preview、CAS 与 save boundary
-- [ ] M4A-05：实现 symbol schema、编辑和 schematic→symbol
-- [ ] M4A-06：实现 schematic netlist import/export facade
-- [ ] M4A-07：建立 authoring golden workspace 与 round-trip fixtures
-- [ ] G4A-01：所有 authoring 接口 typed/allowlisted，raw/Console/隐式 selection 关闭
-- [ ] G4A-02：dry-run、执行、重放与冲突/timeout/partial 语义稳定
-- [ ] G4A-03：create/modify/save/reopen 一致，destructive 操作可预览/恢复
-- [ ] G4A-04：声明能力均有 fixture/live 证据，未支持项明确 NO-GO
+在 D0 Python-only 闭环之上，本地 Python facade 和 CLI 能经 SSH 提交 Python source，并获得固定 schema 的
+成功/失败、输出、异常和执行状态。Python 路径能够读取当前设计、修改 disposable workspace 中的一个参数、
+保存并回读。AEL 若有经验证的官方进程内 source 入口则加入；否则以稳定 `unsupported` 和可复现证据完成，
+不阻塞 R0 交付。
 
-### M4B：layout authoring 与 stream interchange
+### R0-01：补全 Python 语义并判定 AEL 能力
 
-规格：[M4B layout 与 stream](docs/plan/m4b-layout-and-stream.md)。前置：M4A/G4A 全部通过。
+- [x] 在 ADS 2025 Help、安装源码和隔离 live ADS 中分别确认：
+  - 内嵌 Python 的官方调用入口、所在线程、可用全局对象和异常行为；
+  - AEL 的官方进程内执行入口、当前 design/window 上下文、返回值/输出/异常行为；
+  - 两种语言能否安全捕获 stdout/stderr，以及不支持时的准确限制。
+- [x] 写入简短 capability matrix 与版本/证据链接。
+- [x] 结论只陈述已验证语义；未知项标记 `unsupported` 或待验证。
 
-- [ ] M4B-01：调查 layout/db/technology/connectivity/stream capability
-- [ ] M4B-02：实现有界 hierarchy/geometry/layer/net layout reader
-- [ ] M4B-03：实现 technology-aware typed geometry mutation
-- [ ] M4B-04：实现 layout preview、CAS、save/re-read 与 preflight
-- [ ] M4B-05：实现 ADS 支持格式的 stream import/export job
-- [ ] M4B-06：建立层级 layout golden round-trip fixture
-- [ ] G4B-01：layout schema 的单位、层级和 identity 稳定
-- [ ] G4B-02：非法/stale mutation 在保存前失败
-- [ ] G4B-03：stream 日志/digest/identity/round-trip 一致且失败不覆盖
-- [ ] G4B-04：证据不足能力显式 unsupported/NO-GO，不用 raw execution 补洞
+验收：D0 Python live evidence 足以确认当前上下文；AEL 完成无写入 live probe，或保留官方入口不足的可复现
+证据并将其 API 语义固定为 `unsupported`。
 
-### M5/M5A：仿真计划、执行与数据
+当前证据：`mcp_servers.ads2025-help` 已确认公开 AEL `execute(string, context, local_scope)`、
+`evaluate(string, context, local_scope)`、`check_syntax()`、`on_error()` 与 `geterror()`；Python API 文档确认
+`ael.call` 可调用已加载 AEL function。安装源码与官方 `ex_calling_ael_and_python.py` 交叉核验一致。
+固定 probe 部署于
+`/home/userone/.local/share/ads-bridge/spikes/r0-01-475276a13a0d/live_raw_script_capability_probe.py`，目录
+UID 1000/mode `0700`、文件 UID 1000/mode `0600`，SHA-256
+`475276a13a0ddcbc91b93abb7b7cbbac2d0fef3766b9701c71d0cb7544ca9e0c`；本地运行、Ruff lint/format 与
+strict mypy（忽略本机缺失的 Keysight 专有 import）通过。
+Live probe 返回 ADS `ADS2025`、Python `3.12.2`，Python capture/exception、AEL named call、syntax check、
+`execute()` 与 `evaluate()` 全部通过；AEL device 输出未进入 Python redirect。完整脱敏 JSON 见
+[R0-01 live evidence](docs/r0-01-live-capability-evidence-2026-08-15.json)。
 
-规格：[M5/M5A 仿真与数据](docs/plan/m5-simulation-and-data.md)。前置：M4B/G4B 全部通过。
+### R0-02：扩展 raw execution 协议与 ADS adapter
 
-- [ ] M5-01：实现 ADS install/runtime resolver
-- [ ] M5-02：实现每次 SSH 命令的 ADS boot environment
-- [ ] M5-03：实现 netlist generation/staging 与 include/PDK 校验
-- [ ] M5-04：实现唯一 workdir 的 `hpeesofsim` runner
-- [ ] M5-05：解析 return code、输出、正式日志和 terminal failure
-- [ ] M5-06：实现 dataset reader 与 DataFrame/summary schema
-- [ ] M5-07：实现 `ds_export`/`dsdump` 降级和 CSV
-- [ ] M5-08：实现 license health、并行上限和资源元数据
-- [ ] M5-09：建立 design→netlist→job→dataset provenance
-- [ ] G5-01：同一 netlist 可重复产生可验证 dataset
-- [ ] G5-02：旧产物不会令错误仿真误报成功
-- [ ] G5-03：GUI Bridge 不参与 headless job lifecycle
-- [ ] G5-04：netlist/job/log/dataset 可双向追溯
-- [ ] M5A-01：建立 ADS controller/analysis/sweep/corner/optimization schema
-- [ ] M5A-02：实现显式 target simulation-plan inspect/snapshot
-- [ ] M5A-03：实现 plan validate/dry-run/materialize
-- [ ] M5A-04：实现 sweep/corner batch orchestration
-- [ ] M5A-05：实现 typed optimization/checkpoint/resume
-- [ ] M5A-06：实现 axis/unit/complex/multidimensional waveform schema 与 metric
-- [ ] M5A-07：实现有界 waveform/table export 和大数据策略
-- [ ] M5A-08：建立 simulation/optimization golden workflows
-- [ ] G5A-01：plan round-trip 可重复，unsupported 不静默丢失
-- [ ] G5A-02：子任务独立可追溯且 cancel/resume 不混旧结果
-- [ ] G5A-03：waveform 语义保真且大数据有硬上限
-- [ ] G5A-04：design→plan→netlist→simulation→metric/export live 可复现
+- [x] 从 D0 `script.execute` 扩展完整开发模式请求；保留 `language`、`source`、`deadline_ms`，按实际工作流
+  决定是否增加显式 context selector。raw source 可以绕过 selector，因此不得把它描述为安全边界。
+- [x] 固定 response schema：request identity、language、host execution state、stdout、stderr、
+  result summary、exception type/message/traceback（可用时）及开始/结束时间。
+- [x] 完善 Python adapter；AEL adapter 只使用 R0-01 已证明的官方入口，不让 AEL 阻塞 Python 路径。
+- [x] 在既有 Qt queued GUI dispatch 中串行执行；不引入另一条后台执行线程或 shell。
+- [x] 明确 source 和 response 的大小上限、UTF-8 规则、非法 language/payload、异常和
+  `completion_unknown` 语义。
 
-### M6：jobs、artifacts 与 fleet
+验收：离线协议/schema/异常测试通过；现有五个只读 operation 的行为不变。
 
-规格：[M6 jobs 与 artifacts](docs/plan/m6-jobs-and-artifacts.md)。前置：M5A/G5A 全部通过。
+离线证据（2026-08-15）：`ads-bridge-script-execution/2` 已固定 Python/AEL、输出/截断、digest、时间、异常与
+`CmdOp` 语义；契约见 [R0 raw script 执行契约](docs/r0-raw-script-contract.zh-CN.md)。387 项 unit tests
+（7 skipped）、M0 46、M1-00 12、strict mypy、scoped Ruff/format 与 `git diff --check` 全部通过。
 
-- [ ] M6-01：实现 owned remote workdir 和 retention
-- [ ] M6-02：实现 staging、digest、输出验证和原子发布
-- [ ] M6-03：实现完整 job 状态机
-- [ ] M6-04：实现 job status、log tail 和 artifact manifest
-- [ ] M6-05：验证 graceful/forced cancel 边界
-- [ ] M6-06：定义 GUI timeout/completion-unknown 语义
-- [ ] M6-07：实现失败保留、成功清理和 stale recovery
-- [ ] M6-08：实现安全 artifact upload/download/list/verify facade
-- [ ] M6-09：实现可过滤 snapshot bundle
-- [ ] M6-10：实现 raw/sanitized artifact policy 与 redactor
-- [ ] M6-11：实现跨 profile/server fleet scheduler
-- [ ] M6-12：贯通 request/job/subtask/artifact/audit trace
-- [ ] G6-01：失败不覆盖上一次成功产物
-- [ ] G6-02：清理只作用于 owned 目录
-- [ ] G6-03：客户端重启后仍可判定 job 状态
-- [ ] G6-04：transfer/snapshot digest、角色和 provenance 可验证
-- [ ] G6-05：fleet 遵守环境/license/resource 约束并可恢复
-- [ ] G6-06：结果可追溯且不泄漏 secret
+### R0-03：本地 Python facade、CLI 与远程调用
 
-### M7/M8：观察恢复、产品化与发布
+- [x] 在现有 `AdsClient` 上提供清晰的 Python facade，而非要求调用方手写 RPC envelope。
+- [x] 提供最小 CLI：从显式文件或 stdin 提交 Python/AEL source，并以稳定 JSON 输出结果。
+- [x] 复用 M2 的 profile、SSH tunnel 和部署路径；不另建 HTTP 服务、daemon 或第二套传输协议。
+- [x] 文档明确该模式可执行任意 ADS 内嵌代码、其适用范围和恢复方式。
 
-规格：[M7/M8 产品化](docs/plan/m7-m8-productization.md)。前置：M6/G6 全部通过。
+验收：本地 Python 程序与 CLI 都能经已建立 tunnel 提交只读 Python smoke，结果可解析且错误可诊断。
 
-- [ ] M7-01：适配 ADS/X11 window discovery
-- [ ] M7-02：实现 `windows --json` 和明确 window ID
-- [ ] M7-03：验证 ADS/PySide2 或 X11 screenshot
-- [ ] M7-04：实现显式 `dismiss-window ID --action ...`
-- [ ] M7-05：建立模态框安全动作策略
-- [ ] M7-06：默认只观察；auto-dismiss 显式启用并审计
-- [ ] G7-01：主 RPC 阻塞时仍能列出窗口
-- [ ] G7-02：只操作用户指定 window ID/action
-- [ ] G7-03：截图和恢复不依赖未声明系统包
-- [ ] M8-01：实现身份、审计、脱敏和安全默认值
-- [ ] M8-02：完成 capability/version compatibility matrix
-- [ ] M8-03：冻结 CLI、Python API 和 JSON schema
-- [ ] M8-04：补齐 examples、故障排查、安装和升级文档
-- [ ] M8-05：创建公共 Agent skill 安全/read-first 基础
-- [ ] M8-06：建立 daemon-free、recorded fixture 和 live smoke suites
-- [ ] M8-07：完成版本、license、打包和发布检查
-- [ ] M8-08：评估隔离 break-glass Python/AEL 并形成 GO/NO-GO — `DEFERRED`
-- [ ] M8-09：拆分 design/simulator/netlist-data/optimizer 分域 skills
-- [ ] M8-10：实现内置 docs/API finder 与 capability catalog
-- [ ] M8-11：建立端到端 golden examples 与 prompt templates
-- [ ] M8-12：实现本地 client/tunnel 登录自启与重连
-- [ ] M8-13：建立公开 capability/compatibility/coverage manifest
-- [ ] M8-14：形成 Visio/digital import/Verilog-A/viewer 等 optional GO/NO-GO 矩阵
-- [ ] M8-15：重新评估可选 ADS Addon autostart、verified activation、原子升级/rollback 与启动诊断 — `DEFERRED`
-- [ ] G8-01：新环境从零安装并通过 smoke
-- [ ] G8-02：Agent 默认 inspect/preview 后修改，危险动作不隐式执行
-- [ ] G8-03：公开接口有稳定 schema、示例和失败语义
-- [ ] G8-04：生产 raw execution 永久关闭；M8-08 不污染生产边界
-- [ ] G8-05：登录/断线可恢复；ADS restart 后正式手工 attach 可重复，自动 Addon 仅在 M8-15 GO 时另行验收
-- [ ] G8-06：分域 skills、finder 和 golden workflows 可引导到可验证结果
-- [ ] G8-07：参考能力每项都有证据、受限说明或 NO-GO
-- [ ] G8-08：design/layout/simulation/artifact-fleet 新环境工作流可复现
+当前离线/部署证据：`AdsClient`/`ForwardedAdsClient` 已提供 `execute_python()`、`execute_ael()` 与
+`execute_script()`；CLI 已支持显式 UTF-8 file/stdin 并输出正式 JSON。隔离 release 已完整部署并验证，bundle SHA-256
+为 `e390dc33ad7d39375b7d47b8aa7c52b5dc9f8138f15fc4ae6286a91ba43f4de5`（45 files）；固定 bootstrap 位于
+`/home/userone/.local/share/ads-bridge/spikes/r0-03-1da40bc1df43/manual_attach_raw_script.py`，目录 UID 1000/mode
+`0700`、文件 UID 1000/mode `0600`，文件 SHA-256 为
+`1da40bc1df434b44121fee25923c848d6cc350ae619689520d53035a3a7d8d6e`。等待 clean ADS process attach 后执行
+Python facade、CLI、AEL 与五个只读 operation 的真实 SSH smoke。
 
-## 最近工作记录
+Live evidence（2026-08-15）：Python facade、正式 CLI 和 AEL 均经同一临时 SSH loopback forwarding 成功；Python
+与 CLI source thread 均匹配 ADS GUI/Qt slot thread `140266280095168`；workspace 为
+`/home/userone/Desktop/MyWorkspace_wrk`。`health`、`session.inspect`、`catalog.list`、
+`schematic.inspect_active`、`schematic.inspect` 全部 completed/succeeded，forwarding 和 ControlMaster 已撤销。
+完整 request/response digest 见 [R0-03 live evidence](docs/r0-03-live-smoke-evidence-2026-08-15.json)。
 
-详细历史索引：[2026-08 工作记录](docs/plan/worklog-2026-08.md)；完整冻结证据：
-[拆分前完整计划快照](docs/plan/archive/full-plan-snapshot-2026-08-09.md)。
+### R0-04：Python end-to-end live 闭环
 
-### 2026-08-10 — 手工 Console attach 成为正式基线，自动 Addon 降为可选增强
+- [x] 建立或确认一个专用 disposable ADS workspace 和可恢复副本。
+- [x] 运行 Python 脚本：读取 session/active design，修改一个精确目标参数，保存，重新读取确认。
+- [x] 重新启动或重新 attach ADS 后再次执行只读 Python 脚本，确认 endpoint 与 GUI dispatch 可恢复。
+- [x] 记录 ADS 版本、脚本 digest、目标、结果和 workspace 恢复证据。
 
-- 用户确认当前优先“先跑通”而非同时完成自动启动、verified activation、原子升级与恢复；每个新 ADS 进程由用户执行一次
-  固定 bootstrap，endpoint ready 后 agent 继续通过 SSH/CLI 使用 allowlisted Bridge。
-- M4-00D/G4-00 改为验收幂等 manual bootstrap、fresh ADS attach、health/M3 read smoke 和退出后再次 attach；不再要求
-  fresh-start 自动加载或 A→B→A live activation/rollback。
-- 现有 loader/activation/migration 实现和失败证据全部保留，但不宣称生产验收完成，也不阻塞 M4 写闭环；自动 Addon 与完整
-  release lifecycle 进入 M8-15 `DEFERRED`。
-- 现场未验收成功的自动 Addon 注册将在 ADS stopped checkpoint 只按本工具精确 identity 停用或移除，避免 clean start
-  继续弹错；不得覆盖其他 Addon、未知 XML 或未知文件。
-- 生产 raw Python/AEL/shell 继续永久关闭；用户手工执行固定 bootstrap 不构成远程任意代码执行。决策说明见
-  [手工 Console attach 作为正式启动基线](docs/manual-console-attach-decision.zh-CN.md)。
+验收：脚本确实运行在当前 ADS GUI 进程上下文；修改只发生于 disposable workspace；save/re-read 一致；
+失败不会被报告为成功。
 
-### 2026-08-10 — 兼容 release 迁移实现与离线门通过，等待正常停机
+当前 live evidence（2026-08-15）：专用 target 与 baseline 创建于
+`/home/userone/.local/share/ads-bridge/live/r0-04-20260815-a1{,-baseline}_wrk`。最终脚本在 GUI thread
+`140266280095168` 将 baseline 的 `R0Disposable_lib:ParameterMutation:schematic/R1.R=1 kOhm` 内存修改后，
+以公开 `save_design_as()` 保存到 `ParameterMutationResult:schematic`，关闭/重开回读为 `2 kOhm`；原 baseline
+cell 仍为 `1 kOhm`，baseline/backup digest 均为 `d060520e...e44de`，mutated workspace digest 为
+`76636397...cdfb`，原 `MyWorkspace_wrk` 已恢复。四次前置/API 语义失败均返回正式 `SCRIPT_RUNTIME_ERROR`，且未误报
+成功、未改变 verified baseline。完整证据见
+[R0-04 live mutation evidence](docs/r0-04-live-mutation-evidence-2026-08-15.json)。
 
-- `runtime install` 新增可选 `--expected-current-release`；只有 allowlisted 旧 loader、旧 trust root 与新目标 release 全量复验、
-  且 active 不同目标时 CAS 精确匹配，才把 activation generation 加一并迁移到新 release；旧不兼容 release 不进入 rollback 链。
-- loader package、manifest、activation 共用恢复流程；新增 missing/stale CAS、activation publish failure 与已发布 replacement 的
-  backup-cleanup failure 注入，均证明旧 source/manifest/activation bytes/mode 和临时 entry 完整恢复。
-- Python 3.14 unit 224/224、M0 46/46、M1-00 12/12、strict mypy 60 files、Ruff 62 files 与 diff check 通过；ADS bundled
-  Python 3.12 的 loader/installer/corruption/migration 38/38、activation/rollback/recovery 17/17。
-- 最终 release `c7d2321608e17b1878ba4e6f206b4111a9db5cd086a3c1a8146d48f38712c550` 已由正式
-  `DeploymentManager` 发布。现场 ADS/Data Display PID 仍为 69886/70335，activation 保持 generation 1 / active `f6ea421e…`；
-  随后用户正常退出两进程，正式 CAS install 返回 `upgraded`：generation 2 / active `c7d23216…` / previous null。
-- 独立 `runtime check` 返回 `checked`；loader SHA-256 `162ce60a…` 与本地最终 source 一致，package 0500、source/config/manifest/
-  activation 均为 owner 0600/link=1，无 replacement/backup/tmp，ADS/Data Display 保持停止。下一步只需用户正常启动 ADS，
-  不执行 Console bootstrap。
+Restart recovery（2026-08-15）：ADS 完整重启后，以同一固化 bundle 重新 attach 到新 GUI thread
+`140156055625152`；只读 Python facade、正式 CLI、AEL 与五个原始 operation 全部 completed/succeeded，workspace
+保持 `/home/userone/Desktop/MyWorkspace_wrk`，所有临时 forwarding/ControlMaster 均已撤销。另录制一份真实
+`script.execute` response fixture 并加入离线 round-trip 回归。完整 request/response digest 与 attach identity 已并入
+[R0-04 live mutation evidence](docs/r0-04-live-mutation-evidence-2026-08-15.json)。
 
-### 2026-08-10 — Console trace v1 安全拒绝，冻结路径 v2 已就绪
+### R0-05：AEL end-to-end live 闭环
 
-- 用户批准先利用当前 ADS 会话展开旧 loader 由 `raise ... from None` 隐藏的 `__context__`，避免第四次无信息重启。
-- probe 只接受现场 loader SHA-256 `7f079f03…` 且 runtime/pending 全空；临时用内存 sentinel 替换 queue boundary，
-  调用真实 setup 同步路径后无条件恢复。它不会 queue endpoint、修改 activation/XML/release/设计或开放生产 raw execution；
-  为覆盖真实原子写路径，可能留下 bounded `startup.json=failed/GUI_DISPATCH_UNAVAILABLE`。
-- v1 在用户 Console 中返回 `ModuleNotFoundError: ads_bridge_loader`，证明 ADS 在 Addon load failure 后清除了模块和导入路径；
-  probe 在 setup 前安全拒绝，未写 startup state、未 queue endpoint。v1 不得重复执行。
-- v2 固定从已回读 SHA 的 canonical trust-root source 以 probe-only module name 隔离加载，设置 no-bytecode，结束后只移除
-  自己的精确 module object。本地 Python 3.12/3.14 的合成回归各 5/5；ADS bundled Python 3.12 也为 5/5。
-- 真实 exact-loader preflight 另有 5/5：摘要正确、隔离模块已加载、原 `ads_bridge_loader` 确实 absent、runtime 全空、
-  隔离模块已清理；该 preflight 不调用 setup。v2 三文件 owner 0600、单链接，上传回读 SHA 匹配且无 bytecode。
-- 当前停在修正后的 v2 人工检查点；完整命令和结果判读见[第三次 fresh-start 失败复盘](docs/m4-00-third-fresh-start-failure-review.zh-CN.md)。
+- [x] 以 R0-01 证实的入口运行 AEL 只读 context smoke。
+- [x] 若官方 API 支持且语义明确，在 disposable workspace 运行一个最小 AEL 修改/保存/回读 smoke。
+  本项按条件关闭：R0 已证明 AEL source 执行，但未建立足以授权第二条持久参数写路径的明确 AEL mutation fixture；
+  Python disposable save/reopen 已覆盖当前 MVP 的持久写验收，不扩大 live 写范围。
+- [x] 固定 AEL 输出、错误、超时和不支持情形的 response 映射。
 
-### 2026-08-10 — v2 精确定位 loader/release 兼容迁移缺口
+验收：有真实 ADS AEL 成功证据，或有可复现的官方入口不足证据并稳定返回 `unsupported`；两种结果都
+视为 R0-05 的有效闭环，后者不得阻塞 Python bridge 交付。
 
-- v2 返回 `status=startup_failure_reproduced`、`endpoint_queued=false`、`runtime_clear_after=true`；没有进入 queue 或留下进程内 runtime。
-- 外层为 `RELEASE_INCOMPATIBLE`，底层精确语句是 `_LoaderRuntime.__init__` 获取 active release 的
-  `queue_gui_callback` 失败；当前 active `f6ea421e…` 是 queued-start API 引入前的旧 release。
-- 根因是先前 fixed loader upgrade 只替换 package/manifest，仍保留旧 activation；外部 release 文件复验能通过，但没有保证
-  新 loader 所需 entry point 与持久 active release 同步迁移。
-- 修复方向：只有 ADS 完全停止、旧 loader SHA 命中冻结 allowlist、新旧 trust root 全量复验、调用方显式给出
-  `expected_current_release` 且目标 release 完整复验时，才把 loader package、manifest 和 activation 作为一个可恢复升级；
-  activation 使用精确 bytes CAS，generation 加一，旧不兼容 release 不作为可 rollback previous。
+当前结论（2026-08-15）：AEL 经公开 `ael.call.check_syntax/execute(..., "CmdOp")` 在首次和 restart smoke 中均
+成功；success result 固定为 `null`，AEL device 输出明确不可由 Python redirect 捕获。syntax/runtime/deadline/
+非法 language 映射已由 daemon-free tests 固定，并写入
+[R0 contract](docs/r0-raw-script-contract.zh-CN.md) 与
+[live smoke runbook](docs/r0-live-smoke-runbook.zh-CN.md)。ADS2025 已存在公开入口，因此不启用入口缺失的
+`unsupported` 替代分支；其他 ADS 版本属于未验证兼容范围并结构化失败，不模拟 Console。
 
-### 2026-08-09 — 第三次 fresh-start 失败，暂停重试并进入诊断设计讨论
+### R0-06：MVP 文档、回归与交付判定
 
-- ADS 已成功导入 Python startup file 并调用 `setup_addon()`，但固定 loader 再次返回脱敏 `INTERNAL_ERROR`；
-  `startup.json` 和 endpoint 均未产生，因此本次失败发生在 queued GUI callback 之前。
-- SSH 只读复核确认 ADS/Data Display 仍运行，Addon XML 仍为 `Enabled="1"`；现场 loader SHA-256 与本地正式
-  `7f079f03…` 完全一致，activation 仍为 generation 1 / active `f6ea421e…`。
-- ADS2025 Help RAG 再次确认 Python Addon 是正式支持类型；真正缺口是 setup 外层宽泛 `BaseException` 没有保留
-  allowlisted startup stage，现有离线 probe 又以合成 release/callback 替代真实 ADS smart-package lifecycle。
-- 已形成[第三次 fresh-start 失败复盘](docs/m4-00-third-fresh-start-failure-review.zh-CN.md)，比较 bounded stage code、
-  raw traceback、二分 loader 与 Console 诊断；推荐只增加脱敏 stage code。用户确认前不部署、不安装、不重启。
+- [x] 提供 Python、AEL、CLI 与 SSH/profile 的最小使用示例。
+- [x] 增加 daemon-free 单元测试、recorded response fixture 和一次 live smoke 操作手册。
+- [x] 复核 M0–M3 的 health、session、catalog、schematic 读取仍可用。
+- [x] 写明已验证 ADS 版本、已知限制、不能取消的长脚本和恢复方法。
 
-### 2026-08-09 — 旧 CPython bytecode 已精确迁移，fixed loader 正式升级完成
+验收：新维护者按文档能 attach、经 SSH 执行 Python；AEL 状态清晰；测试和 live evidence 均可追溯。
 
-- 只读现场复核确认旧 source SHA-256 为 `ed3c8ce…`，且 ADS 导入 Python startup file 后只生成精确
-  `__pycache__/__init__.cpython-312.pyc`，SHA-256 为 `2685ff70…`；未恢复、覆盖或清理任何未知对象。
-- 新安装器只接受冻结 source/cache 名称、摘要、UID、mode、link 与 entry set；以 package 原子 swap 和 manifest
-  replace/restore 完成一次性迁移。canonical loader package 固定为 0500，从根源阻止 CPython 再写 bytecode。
-- 最终候选 release `298a2396a2482d7d5aaa7a089b3a4eac996f9673ab50f452e4174ea6ee667780`；ADS Python 3.12
-  loader/installer 31/31、activation/recovery 16/16。probes 位于
-  `/home/userone/.local/share/ads-bridge/spikes/m4-00-pyc-migration-20260809-2245/`，SHA-256 分别为
-  `ba820e4f7a8519eb9c6c9d85b13dd367bcbadb93e6c14eb6e50039f50a0be851` 与
-  `bd8ece134c0400e76f620353bee48c4ff4cb1135a458850b5d2d78bba662da59`。
-- 正式 `runtime check` 返回 `checked`，active `f6ea421e…`、generation 1 保持；loader package 为 owner 0500，
-  仅含两个 0600 文件且无 `__pycache__`。Python 3.14 unit 219/219、M0 46/46、M1-00 12/12，当前范围
-  Ruff 63 files 与 strict mypy 31 source files 通过。下一步只需用户正常启动 ADS，不执行 Console bootstrap。
+交付证据（2026-08-15）：最小复现、profile/SSH、Python/AEL/CLI、停止与恢复步骤见
+[R0 live smoke runbook](docs/r0-live-smoke-runbook.zh-CN.md)；真实 ADS 2025 response 已录制为
+`tests/fixtures/ads2025/r0_script_execute_live_response.json` 并通过严格 round-trip 测试。Restart live smoke 再次确认
+health、session、catalog 与两个 schematic read operation 全部成功。最终门禁为：388 unit（7 skipped）、M0 46、
+M1-00 12、strict mypy 88 files、Ruff/format 100 files，全部通过；`git diff --check` 在 endpoint cleanup 前复核。
 
-### 2026-08-09 — fresh-start setup 时序反证已修复，等待 stopped-ADS loader upgrade
+Cleanup（2026-08-15）：用户在 ADS Console 调用正式 `stop_addon()`，返回 `running=false`、
+`already_stopped=false`、`response_count=9`；随后独立只读 SSH 检查确认
+`/home/userone/.local/share/ads-bridge/manual/socket/endpoint.sock` 不存在。本次 raw endpoint 与全部临时 SSH
+forwarding/ControlMaster 均已撤销，R0 完成。
 
-- corrected startup file 已被 ADS 导入，但同步 `setup_addon` 创建 Qt endpoint 返回脱敏 `INTERNAL_ERROR`；ADS Help 明确要求
-  setup/shutdown 不直接操作 UI，且 endpoint 强制 GUI thread，故根因收敛为 Addon lifecycle 与 Qt event-loop 时序冲突。
-- 新实现只在 setup 同步验证 loader/activation/release，随后用可取消 queued signal 在 GUI event loop 创建 endpoint；
-  `runtime/startup.json` 以 `starting/ready/failed` 和 allowlisted error code 提供 owner-only 外部可观测状态。
-- 安装器新增固定 loader 精确升级：只接受冻结旧 source SHA-256，重建旧 manifest 并完整复验后 publish；未知/部分/并发状态保持。
-- 最终候选 release `5e13b4d1bba3c1a2a2f69519cef9bd19a17330a3dfedb4c1a9116f5f46d41cd9`；最终 probes 位于
-  `/home/userone/.local/share/ads-bridge/spikes/m4-00-queued-start-20260809-212233/`，SHA-256 分别为
-  `b074f6cc62a2e8559093f39db28196c9d1a41fcb1e0c3a9be082097d8aab2882` 与
-  `c873a324a721d3c7344fbd7024a575d11ff6b82c17d5783323a004eedaed9da6`。
-- ADS bundled Python 3.12 loader/installer 25/25、activation/recovery 16/16，Python 3.14 unit 219/219，针对性
-  Ruff/format 与 strict mypy 31 files 通过。当前 ADS/Data Display 仍在运行，正式 loader 尚未升级；下一步必须正常退出两者。
+## 当前不进入主线的保留工作
 
-### 2026-08-09 — 首次 fresh start 反证 startup path，修正与安全迁移已验证
+下列代码、研究和旧计划均保留，但不应为 R0 修改正式 registry 或阻塞 R0：
 
-- ADS 正常启动时在 import 前报告“Only AEL and Python Addons are supported”，未创建 endpoint；用户选择禁用后，
-  ADS 只把本工具精确 XML 写为 `Enabled="0"`，没有加载 Bridge 或修改设计。
-- ADS2025 Help RAG 与安装源码共同确认 `FilePath` 是 startup file 而非 package 目录；canonical 注册已修正为
-  `ads_bridge_loader/__init__.py`。
-- 安装器新增受限 repair：仅识别本工具精确 current/legacy 与 enabled/disabled 四种字节形式，在 ADS 停止且其余
-  trust root 全部复验后，以保留精确旧文件的 publish/restore 流程修复；未知 XML 继续 fail closed。
-- ADS bundled Python 3.12 隔离 loader/installer probe 22/22，覆盖 disabled/legacy repair、未知注册保留和 publish
-  failure 恢复；双 Python unit 各 218/218，针对性 Ruff/format 与 strict mypy 通过。
-- 修正版 A release 为 `9311c9601b235b6b4c2cc909319220ba3228f0893260d9089af3ac3da500e963`，无行为差异 B 为
-  `dc3a3c2156059fd8cd9650631664d019f6cbd6a0115b6e2d25a1b47ac26c625d`。
-- ADS 正常退出后，正式 `runtime install` 返回 `state=repaired`，随后只读 `runtime check` 返回 `state=checked`；
-  activation generation 1 和 active `f6ea421e…` 均保持，证明修复只作用于精确 Addon 注册。下一步等待 corrected fresh start。
+- 原 M4 的 risk policy、typed 参数校验、preview、transaction/save boundary、reconciliation 与单参数
+  handler：作为未来 R1 typed wrapper 的候选实现；不再要求先完成。
+- 原 M4A：library/schematic/symbol/netlist typed authoring。
+- 原 M4B：layout、technology、geometry 与 GDSII/OASIS interchange。
+- 原 M5/M5A：netlist、`hpeesofsim`、dataset、sweep/corner/optimization/waveform。
+- 原 M6：job、artifact、日志、取消、恢复和 fleet。
+- 原 M7：X11 window、screenshot、modal recovery。
+- 原 M8：身份审计、接口冻结、Agent skills、发布、自动 attach 和完整安全治理。
 
-### 2026-08-09 — M4-00D loader 已安装，等待 ADS fresh start
+这些工作只有在 R0 可用、且有明确用户工作流需求时才重新排期。原任务编号、完整依赖、历史工作记录及
+验收规则见归档计划；不要从该归档判断当前任务状态。
 
-- 用户正常退出 ADS 与 Data Display 后，进程复查为空；正式安装命令在本地等待上限处进入 completion unknown，未盲目重试。
-- 随后的只读 `runtime check` 证明安装已完整提交：loader v1、generation 1、active release 为
-  `f6ea421e6024fce183569daaaa37990eb459df2dd54caa959955b0b6975ce2b6`。
-- 以同一最终源码仅增加无行为差异注释，经正式 DeploymentManager 发布 B release
-  `d4be0dfd9c88f4f2f02690d52959dabd11284e01722ffc693a0b73aba55c9e83`；本地临时副本已精确清理。
-- 下一步只需用户正常启动 ADS，不执行 Console bootstrap；随后自动完成 fresh-start、A→B、B→A、失败保持与 restart 验收。
+## 远期阶段（不阻塞 R0）
 
-### 2026-08-09 — M4-00B/C 离线验收通过，M4-00D 等待 ADS 正常退出
+### R1：常用工作流的 typed wrapper
 
-- 实现固定 loader trust root、canonical user Addon install/check/uninstall、派生短 socket、verified
-  `runtime.status/activate/rollback`、隔离 release import、handler swap、generation/CAS 与原子 activation state。
-- 修复真实服务器兼容边界：保留 owner-owned 且 group/other 不可写的 ADS 0755 `~/hpeesof`/`config` 目录，只对
-  bridge trust root 强制 0700；live socket 不误删，精确 stale owner-only socket 可在 fresh start 安全回收。
-- 修复 activation 后本地 tunnel state 误判 release stale，以及 `EndpointUnavailableError` 被 `OSError` 分支误报为
-  configuration error；新增 runtime failure/request identity、activation replay/conflict 和 active-release identity 回归。
-- 最终不可变候选 release 为 `f6ea421e6024fce183569daaaa37990eb459df2dd54caa959955b0b6975ce2b6`；
-  ADS bundled Python 3.12 离线 loader/installer 17/17、activation/recovery 13/13 checks 全部通过。
-- 双 Python unit 各 218/218，M0 各 46/46、M1-00 各 12/12；Ruff lint、63-file format、strict mypy
-  60 files、diff、tracked/source generated、秘密模式、生产 raw-execution 和当前文档链接门通过。
-- 尚未修改真实 `~/hpeesof/config`，也未要求 Console 操作。只读进程检查显示 ADS 与 Data Display 仍在运行；
-  下一步必须由用户正常退出两者，再执行真实 install/check 和无需 Console 的 fresh-start live 验收。
+当 raw script 已稳定且某些脚本被反复使用时，才从原 M4/M4A 按需抽取：参数修改、library/cell/view、
+schematic instance/pin/wire/net、symbol 与 netlist interchange。每个 wrapper 单独证明 ADS 语义，再增加
+preview、目标校验、save/re-read、审计或恢复；不追求一次覆盖全部 Virtuoso 能力。
 
-### 2026-08-09 — M4-00A 完成，进入 M4-00B
+### R2：仿真、数据与长期任务
 
-- 以 ADS 2025 Help、安装源码和服务器只读检查确认 Python Addon 的 startup/shutdown 生命周期与 user Addon XML schema。
-- 新增 `docs/m4-00-addon-loader-investigation.zh-CN.md`，冻结 loader threat model、install/activation 状态机、失败语义和 live 方案。
-- 决定只由受控安装器生成完全 canonical 的单一注册文件；existing-but-different fail closed，不合并或覆盖未知 Addon。
+按需从原 M5/M5A/M6 抽取独立的 headless simulator、netlist staging、dataset/waveform、job/artifact 与
+恢复能力。GUI Bridge 不承担长时间 headless job 生命周期；许可、并行度和 owned workdir 在启动真实 workload
+前另行设计。
 
-### 2026-08-09 — 用户确认计划，认领 M4-00 并开始 M4-00A
+### R3：layout、GUI 恢复与产品化
 
-- 用户要求继续执行到 M4 完成，仅在确需手动操作时停止；M4-00 已由当前窗口认领。
-- 当前先以 ADS2025 Help RAG、ADS 2025 安装源码、SSH 与离线测试锁定 Addon autoload/lifecycle 和 threat model；
-  G4-00 前不实现或 live 执行任何设计写操作，也不要求 Console 操作。
+在确有需求且 ADS 官方入口可验证时，从原 M4B/M7/M8 选择 layout/stream、窗口观察恢复、认证审计、
+Agent skills、发布与可选自动 attach。多用户、无人值守或生产环境的 raw execution 必须在本阶段重新设计
+安全模型，不由 R0 默认承担。
 
-### 2026-08-09 — 拆分长计划，保持唯一状态源
+## 工作状态约定
 
-- 将 1723 行完整计划冻结归档；根 `PLAN.md` 只保留状态、任务编号、依赖、安全不变量和最近记录。
-- 新增分域规格、参考能力对照、决策/风险、已完成阶段摘要和工作记录索引；规格文档不维护 checkbox 或活跃认领。
-- 本次仅重构文档，不改变任何任务完成状态、依赖或安全决策，不实现、部署或访问 ADS。
-
-### 2026-08-09 — 对照 `virtuoso-bridge-lite` 扩展路线图
-
-- 确认原计划缺完整 authoring、layout/stream、ADS simulation plan、waveform、fleet/artifact 和分域知识层。
-- 新增 M4A/M4B/M5A，扩展 M6/M8；保持 M4-00 最小安全 loader，生产 raw execution 继续关闭。
-
-### 2026-08-09 — M3 完成
-
-- M3-07、G3-01..G3-03 真实 fixture/parser、live/CLI 和无设计变化验收通过；双 Python unit 各 204/204。
-- 活跃认领释放；后续 M4-00 在用户确认计划前保持 `PLAN REVIEW`。
+- `- [ ]`：未完成、进行中或等待 live 环境；以“当前状态”说明为准。
+- `- [x]`：验收已通过且有证据。
+- `READY`：可开始；`BLOCKED`：必须记录解除条件；`DEFERRED`：不进入当前主线。
+- 实现任务开始前先检查 `git status --short`，保留其他人的未提交改动；不用 restore/reset 覆盖既有工作。
+- 每次 live mutation 只在 disposable workspace 中进行；结束时记录目标、脚本 digest、结果和恢复情况。
+- 任务完成才更新 checkbox；代码写完但没有所需 live evidence 时保持未完成。

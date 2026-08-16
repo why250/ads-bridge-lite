@@ -33,7 +33,9 @@ ADS user Addon 自动启动、verified activation、原子 loader/release 升级
 4. 重复执行必须幂等：已有正确 runtime 时返回 `already_running`，不得创建重复 endpoint 或替换未知实例。
 5. 成功输出结构化 ready 结果；失败在 Console 保留可定位的 exception/traceback，不用只有外层错误码的弹窗盲猜。
 6. endpoint ready 后由 agent 通过 SSH/CLI 完成 health、session、catalog 和 schematic smoke。
-7. ADS 正常退出后 endpoint 消失；下一次 ADS 启动由用户重新执行同一 attach 流程。
+7. ADS 正常退出后 endpoint 消失；若宿主退出跳过 Qt/Python cleanup，下一次 attach 只能在进程级排他锁、私有目录、
+   socket owner/mode/link/device/inode 和无 listener 全部验证后精确恢复 stale 节点，不得按路径名或仅凭一次连接失败删除；
+   下一次 ADS 启动仍由用户重新执行同一 attach 流程。
 8. stopped-ADS 时精确停用或移除本工具当前未验收成功的自动 Addon 注册；不覆盖未知 XML、其他 Addon 或未知文件。
 
 ### 既有 loader 资产

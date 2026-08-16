@@ -1,0 +1,129 @@
+{
+  "schema": "ads-bridge-r0-04-live-mutation-evidence/1",
+  "date": "2026-08-15",
+  "ads": {
+    "install_name": "ADS2025",
+    "python_version": "3.12.2",
+    "gui_thread_id": 140266280095168
+  },
+  "target": {
+    "workspace": "/home/userone/.local/share/ads-bridge/live/r0-04-20260815-a1_wrk",
+    "baseline_workspace": "/home/userone/.local/share/ads-bridge/live/r0-04-20260815-a1-baseline_wrk",
+    "baseline_design": "R0Disposable_lib:ParameterMutation:schematic",
+    "result_design": "R0Disposable_lib:ParameterMutationResult:schematic",
+    "instance": "R1",
+    "parameter": "R"
+  },
+  "successful_request": {
+    "request_id": "af8530ee-b493-4ae0-a7a5-7f1e6dbab34d",
+    "source_sha256": "974d766dc1fb4a5d599b1493140afbf2586639794eb647a5e2b4847ed3a04a43",
+    "status": "succeeded",
+    "execution_state": "completed",
+    "value_before": "1 kOhm",
+    "value_after_set": "2 kOhm",
+    "value_after_reopen": "2 kOhm",
+    "baseline_value_after": "1 kOhm",
+    "baseline_sha256": "d060520e4e4d6ad733d6ac24f2863becc6d5604a5c8f726901fa540f562e44de",
+    "backup_after_sha256": "d060520e4e4d6ad733d6ac24f2863becc6d5604a5c8f726901fa540f562e44de",
+    "mutated_workspace_sha256": "76636397305ae888f829772598b5b11df0f466ceabf985629cfa5dcd15cdfdfb",
+    "restored_workspace": "/home/userone/Desktop/MyWorkspace_wrk",
+    "forwarding_stopped": true
+  },
+  "restart_recovery": {
+    "ads_restarted": true,
+    "new_gui_thread_id": 140156055625152,
+    "release_bundle_sha256": "e390dc33ad7d39375b7d47b8aa7c52b5dc9f8138f15fc4ae6286a91ba43f4de5",
+    "attach_checks": {
+      "running": true,
+      "qt_thread_matches": true,
+      "caller_is_gui_thread": true
+    },
+    "read_only_python": {
+      "request_id": "2b0e6bcb-756b-448c-a9e2-ffd07dfe6008",
+      "source_sha256": "8ca89eb7c4d6aa728a32c3f37ea06b0edb7957c671d53e12da9e7926384a14b9",
+      "response_sha256": "4f9b4c38f683b52ffc1dc8fa7db0c5aff5f0a8b41e78384fe4062395805e8b08",
+      "workspace_path": "/home/userone/Desktop/MyWorkspace_wrk",
+      "ran_on_gui_thread": true
+    },
+    "cli": {
+      "request_id": "5881f771-076a-4886-b127-9093c193075b",
+      "response_sha256": "c9f52e2bcd72922fa0d3ff546b71e06d29ba7d3ef1d169ec06bda472832f7ec7",
+      "ran_on_gui_thread": true
+    },
+    "ael": {
+      "request_id": "90685e8f-4153-44a6-bb30-f00365fceb4e",
+      "source_sha256": "90f58f4bbce08733e9029145bbef54e441772daa846291a1a4bd5a837ec8e6ac",
+      "response_sha256": "8d5840ae2bbfd263d25ed0c9eddbf15e1f010911a1e69f9bbe9f9227a43cb7c6"
+    },
+    "five_original_read_operations": [
+      {"operation": "health", "request_id": "e99f37a2-4828-4b9e-9ba8-5f90f7fcf74f", "response_sha256": "b69b1a1c84f076c5111fd5df5e086cc2f82756b0a2f20d8447e5ad644f3cadea"},
+      {"operation": "session.inspect", "request_id": "8bbd0b88-78c1-4c2c-83a6-0ef4126f7ca1", "response_sha256": "0e5493795fc8543660c92de6970abca1b6343e4b160a8eb3054d14cc1eb2f401"},
+      {"operation": "catalog.list", "request_id": "fd5ca645-69a2-41e8-9517-b3f8c581a175", "response_sha256": "ab523e4944674bf0ecb3a2f554d3580cd2f9d753d18c61c3153a9ce76cd30e15"},
+      {"operation": "schematic.inspect_active", "request_id": "96d3fb24-dd9c-476b-a4ae-05b190c0e951", "response_sha256": "0a1aa682e896664702c0c1ca80d837ffe2f147fda8c53475412c6f0de920af41"},
+      {"operation": "schematic.inspect", "request_id": "96d5b899-584d-49c8-afb4-43b6b0fc4edc", "response_sha256": "21239b795e30ad0ff94dfc3b0fd2351464742d4d7099c4d38f0f27246dc1efe8"}
+    ],
+    "checks": {
+      "python_succeeded": true,
+      "ael_succeeded": true,
+      "cli_succeeded": true,
+      "five_read_operations_succeeded": true,
+      "workspace_restored": true,
+      "temporary_forwarding_stopped": true
+    },
+    "recorded_response_fixture": {
+      "path": "tests/fixtures/ads2025/r0_script_execute_live_response.json",
+      "request_id": "d70f0181-8917-4f27-b9df-75a194bd0a70",
+      "source_sha256": "aefac195f5b9097b874341a618333364878e8e835f702e7a40d644918ea15f93",
+      "response_sha256": "e878ff7c2e7432e4c3e1b3fe5041da9155fa7f2716ea0472305e754cd008df45",
+      "fixture_sha256": "d2326726ad47e524913e350997f153dfb2f2464019bff805fa482c5a11138612",
+      "forwarding_stopped": true
+    }
+  },
+  "endpoint_cleanup": {
+    "already_stopped": false,
+    "response_count": 9,
+    "running": false,
+    "socket_path": "/home/userone/.local/share/ads-bridge/manual/socket/endpoint.sock",
+    "socket_absent_after_stop": true,
+    "verification": "read-only SSH ls returned no such file or directory"
+  },
+  "failure_semantics": [
+    {
+      "request_id": "8f1f6716-bdd0-4550-a70e-cd2a6a894aef",
+      "code": "SCRIPT_RUNTIME_ERROR",
+      "phase": "execute",
+      "reason": "NamedItemCollection string lookup rejected R1 after reopen",
+      "saved_mutation_started": false
+    },
+    {
+      "request_id": "0abca738-5238-418f-8871-64a88462ee04",
+      "code": "SCRIPT_RUNTIME_ERROR",
+      "phase": "execute",
+      "reason": "WRITE-mode instance iteration did not expose R1",
+      "saved_mutation_started": false
+    },
+    {
+      "request_id": "ce8a2fb2-6192-42bb-a8af-9131b6914b68",
+      "code": "SCRIPT_RUNTIME_ERROR",
+      "phase": "execute",
+      "reason": "WRITE-mode find_instance did not resolve R1",
+      "saved_mutation_started": false
+    },
+    {
+      "request_id": "895ab7f2-0c1f-4b39-92d8-0fc54df619e3",
+      "code": "SCRIPT_RUNTIME_ERROR",
+      "phase": "execute",
+      "reason": "cellview_exists requires three name arguments",
+      "saved_mutation_started": false
+    }
+  ],
+  "notes": [
+    "The successful path follows documented read-only modification plus save_design_as to a new cellview.",
+    "Every failed request returned a structured terminal failure and removed its temporary forwarding.",
+    "The verified baseline digest remained unchanged through all failed attempts and after success.",
+    "The original user workspace was never saved or modified by this smoke.",
+    "After a full ADS restart and a fresh manual attach, read-only Python, AEL, CLI, and all five original operations succeeded on the new GUI thread.",
+    "Opening a workspace does not restore a design window; the observed de_get_active_window_command_name UI error was diagnosed as active-window state, not a failed parameter save.",
+    "The user stopped the raw endpoint after all smokes; a separate read-only SSH check confirmed that the Unix socket no longer existed."
+  ]
+}

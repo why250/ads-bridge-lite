@@ -6,7 +6,7 @@ the installer round trip, canonical startup-state validation/reporting, frozen-S
 exact legacy CPython cache migration, unknown cache digest/name/file-mode/directory-mode rejection, publish-failure
 restoration, expected-current-protected active-release migration, stale/missing CAS rejection, activation-publish
 failure restoration, existing ADS 0755 user-directory preservation, owner-0500 package enforcement, exact uninstall,
-and the no-bytecode rule. It
+stopped-ADS-only exact/idempotent Addon disable, disable publish-failure restoration, and the no-bytecode rule. It
 never imports ADS APIs, changes real user Addon configuration, or touches a design workspace.
 
 `offline_activation_probe.py` builds three synthetic, fully manifested releases and exercises fresh-start selection,
@@ -26,6 +26,15 @@ Console and is not a production loader capability.
 `offline_console_trace_probe.py` verifies five safety outcomes without ADS imports: a hidden root cause is recovered,
 the queue sentinel prevents endpoint dispatch and is restored, an already active runtime is refused, an explicit source
 can be loaded under the probe-only module name, and that module is removed afterward.
+
+`offline_endpoint_recovery_probe.py` runs only in a fresh temporary mode-0700 directory on a POSIX host. It validates
+real directory-lock contention, recovery of a mode-0600 stale Unix socket, refusal to remove a live listener, refusal
+to remove a replacement inode, and exact cleanup without importing Qt or ADS APIs. It accepts an explicit package root
+and disables bytecode generation so a deployed immutable release is not modified.
+
+`recover_manual_stale_endpoint.py` is a one-shot recovery artifact for the first formal manual-attach process. It has
+no arguments and freezes the release, directory device/inode, socket device/inode, owner/mode/link checks, directory
+lock, and no-listener probe before exact removal. It must not be generalized or reused for a different endpoint.
 
 `offline_exact_loader_preflight.py` runs only on the target POSIX host. It verifies the frozen source path and digest,
 loads the loader definitions under the probe-only module name without calling `setup_addon()`, confirms all runtime

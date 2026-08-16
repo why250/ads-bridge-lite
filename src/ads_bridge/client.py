@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Final, NoReturn, cast
 
 from ads_bridge._json import JSONValue
-from ads_bridge.operations import DEFAULT_OPERATION_REGISTRY
+from ads_bridge.operations import DEFAULT_OPERATION_REGISTRY, RAW_DEMO_OPERATION_REGISTRY, OperationRegistry
 from ads_bridge.protocol import MAX_RESPONSE_BYTES, RequestEnvelope, encode_request
 from ads_bridge.results import ExecutionResult, ResultValidationError
 from ads_bridge.ssh import LOOPBACK_IPV4
@@ -193,12 +193,86 @@ class AdsClient:
     ) -> ExecutionResult:
         """Send one fixed-registry operation with bounded inputs and optional identity."""
 
-        request, frame = encode_request(
+        return self._call(
             operation,
             payload=payload,
             deadline_ms=deadline_ms,
             request_id=request_id,
             registry=DEFAULT_OPERATION_REGISTRY,
+        )
+
+    def execute_python_raw_demo(
+        self,
+        source: str,
+        *,
+        deadline_ms: int | None = None,
+        request_id: str | None = None,
+    ) -> ExecutionResult:
+        """Explicitly execute arbitrary Python on an opt-in D0 raw-demo endpoint."""
+
+        return self.execute_python(source, deadline_ms=deadline_ms, request_id=request_id)
+
+    def execute_python(
+        self,
+        source: str,
+        *,
+        deadline_ms: int | None = None,
+        request_id: str | None = None,
+    ) -> ExecutionResult:
+        """Execute Python through an explicitly enabled raw endpoint."""
+
+        return self._call(
+            "script.execute",
+            payload={"language": "python", "source": source},
+            deadline_ms=deadline_ms,
+            request_id=request_id,
+            registry=RAW_DEMO_OPERATION_REGISTRY,
+        )
+
+    def execute_ael(
+        self,
+        source: str,
+        *,
+        deadline_ms: int | None = None,
+        request_id: str | None = None,
+    ) -> ExecutionResult:
+        """Execute AEL in the fixed CmdOp context of an enabled raw endpoint."""
+
+        return self.execute_script("ael", source, deadline_ms=deadline_ms, request_id=request_id)
+
+    def execute_script(
+        self,
+        language: str,
+        source: str,
+        *,
+        deadline_ms: int | None = None,
+        request_id: str | None = None,
+    ) -> ExecutionResult:
+        """Execute Python or AEL through an explicitly enabled raw endpoint."""
+
+        return self._call(
+            "script.execute",
+            payload={"language": language, "source": source},
+            deadline_ms=deadline_ms,
+            request_id=request_id,
+            registry=RAW_DEMO_OPERATION_REGISTRY,
+        )
+
+    def _call(
+        self,
+        operation: str,
+        *,
+        payload: Mapping[str, JSONValue] | None,
+        deadline_ms: int | None,
+        request_id: str | None,
+        registry: OperationRegistry,
+    ) -> ExecutionResult:
+        request, frame = encode_request(
+            operation,
+            payload=payload,
+            deadline_ms=deadline_ms,
+            request_id=request_id,
+            registry=registry,
         )
         expected_uid, address_family = _validate_local_endpoint(self._socket_path)
         try:
@@ -257,12 +331,86 @@ class ForwardedAdsClient:
     ) -> ExecutionResult:
         """Send one formal request through an existing loopback-only forwarding."""
 
-        request, frame = encode_request(
+        return self._call(
             operation,
             payload=payload,
             deadline_ms=deadline_ms,
             request_id=request_id,
             registry=DEFAULT_OPERATION_REGISTRY,
+        )
+
+    def execute_python_raw_demo(
+        self,
+        source: str,
+        *,
+        deadline_ms: int | None = None,
+        request_id: str | None = None,
+    ) -> ExecutionResult:
+        """Explicitly execute arbitrary Python through an opt-in D0 raw-demo forwarding."""
+
+        return self.execute_python(source, deadline_ms=deadline_ms, request_id=request_id)
+
+    def execute_python(
+        self,
+        source: str,
+        *,
+        deadline_ms: int | None = None,
+        request_id: str | None = None,
+    ) -> ExecutionResult:
+        """Execute Python through an explicitly enabled raw forwarding."""
+
+        return self._call(
+            "script.execute",
+            payload={"language": "python", "source": source},
+            deadline_ms=deadline_ms,
+            request_id=request_id,
+            registry=RAW_DEMO_OPERATION_REGISTRY,
+        )
+
+    def execute_ael(
+        self,
+        source: str,
+        *,
+        deadline_ms: int | None = None,
+        request_id: str | None = None,
+    ) -> ExecutionResult:
+        """Execute AEL in the fixed CmdOp context through an enabled raw forwarding."""
+
+        return self.execute_script("ael", source, deadline_ms=deadline_ms, request_id=request_id)
+
+    def execute_script(
+        self,
+        language: str,
+        source: str,
+        *,
+        deadline_ms: int | None = None,
+        request_id: str | None = None,
+    ) -> ExecutionResult:
+        """Execute Python or AEL through an explicitly enabled raw forwarding."""
+
+        return self._call(
+            "script.execute",
+            payload={"language": language, "source": source},
+            deadline_ms=deadline_ms,
+            request_id=request_id,
+            registry=RAW_DEMO_OPERATION_REGISTRY,
+        )
+
+    def _call(
+        self,
+        operation: str,
+        *,
+        payload: Mapping[str, JSONValue] | None,
+        deadline_ms: int | None,
+        request_id: str | None,
+        registry: OperationRegistry,
+    ) -> ExecutionResult:
+        request, frame = encode_request(
+            operation,
+            payload=payload,
+            deadline_ms=deadline_ms,
+            request_id=request_id,
+            registry=registry,
         )
         try:
             with socket.create_connection(self.local_endpoint, timeout=self._timeout_seconds) as connection:
