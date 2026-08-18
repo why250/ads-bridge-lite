@@ -8,6 +8,9 @@
 “读取明确目标 → 修改一个白名单参数 → 保存 → 回读验证”。前置为 M3 和 G3 全部完成。
 M4-00/G4-00 通过前不得实现或 live 执行任何设计写操作。
 
+当前 typed SDK disposable fixture 的固定 attach、smoke、恢复与证据步骤见
+[M4 typed SDK live runbook](../m4-typed-sdk-live-runbook.zh-CN.md)。
+
 ADS user Addon 自动启动、verified activation、原子 loader/release 升级和自动 rollback 不再是 M4 前置门；
 它们保留为 M8-15 的可选增强。决策背景见
 [手工 Console attach 作为正式启动基线](../manual-console-attach-decision.zh-CN.md)。

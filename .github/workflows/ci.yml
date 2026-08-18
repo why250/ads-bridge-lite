@@ -1,0 +1,40 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install -e ".[dev]"
+      - run: python -W error -m unittest discover -s tests/unit -v
+      - run: python -W error -m unittest discover -s tests/m0 -v
+      - run: python -W error -m unittest discover -s tests/m1_00 -v
+
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m ruff check src tests/unit tests/typing tools spikes/r0_01 spikes/r0_03 spikes/r0_04 spikes/m4_05 spikes/d0_02
+      - run: python -m ruff format --check src tests/unit tests/typing tools spikes/r0_01 spikes/r0_03 spikes/r0_04 spikes/m4_05 spikes/d0_02
+      - run: python -m mypy
+      - run: python tools/verify_distribution.py

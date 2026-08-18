@@ -201,6 +201,30 @@ class AdsClient:
             registry=DEFAULT_OPERATION_REGISTRY,
         )
 
+    def call_sdk_operation(
+        self,
+        operation: str,
+        *,
+        payload: Mapping[str, JSONValue] | None = None,
+        deadline_ms: int | None = None,
+        request_id: str | None = None,
+    ) -> ExecutionResult:
+        """Transport one operation for the typed SDK facade.
+
+        Application callers should prefer ``AdsSdk``; this method exists so typed
+        facades can share the strict local transport without exposing a registry.
+        """
+
+        from ads_bridge.parameter_handler import TYPED_PARAMETER_OPERATION_REGISTRY
+
+        return self._call(
+            operation,
+            payload=payload,
+            deadline_ms=deadline_ms,
+            request_id=request_id,
+            registry=TYPED_PARAMETER_OPERATION_REGISTRY,
+        )
+
     def execute_python_raw_demo(
         self,
         source: str,
@@ -337,6 +361,26 @@ class ForwardedAdsClient:
             deadline_ms=deadline_ms,
             request_id=request_id,
             registry=DEFAULT_OPERATION_REGISTRY,
+        )
+
+    def call_sdk_operation(
+        self,
+        operation: str,
+        *,
+        payload: Mapping[str, JSONValue] | None = None,
+        deadline_ms: int | None = None,
+        request_id: str | None = None,
+    ) -> ExecutionResult:
+        """Transport one operation for the typed SDK facade over forwarding."""
+
+        from ads_bridge.parameter_handler import TYPED_PARAMETER_OPERATION_REGISTRY
+
+        return self._call(
+            operation,
+            payload=payload,
+            deadline_ms=deadline_ms,
+            request_id=request_id,
+            registry=TYPED_PARAMETER_OPERATION_REGISTRY,
         )
 
     def execute_python_raw_demo(

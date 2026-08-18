@@ -26,6 +26,7 @@ ads-bridge = "ads_bridge.cli:main"
 dev = [
     "mypy>=1.11,<2",
     "ruff>=0.6,<1",
+    "setuptools>=68",
 ]
 
 [tool.setuptools]
@@ -57,4 +58,4 @@ warn_return_any = true
 warn_unused_ignores = true
 warn_unreachable = true
 mypy_path = "src"
-files = ["src", "tests/unit"]
+files = ["src", "tests/unit", "tools"]

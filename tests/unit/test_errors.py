@@ -29,6 +29,12 @@ class BridgeErrorTests(unittest.TestCase):
         self.assertIs(classify_error("FUTURE_UNKNOWN_CODE").category, ErrorCategory.INTERNAL)
         self.assertFalse(classify_error("FUTURE_UNKNOWN_CODE").retryable)
 
+    def test_parameter_sdk_errors_preserve_policy_host_and_conflict_categories(self) -> None:
+        self.assertIs(classify_error("CONSTRAINT_NOT_ALLOWED").category, ErrorCategory.POLICY)
+        self.assertIs(classify_error("FRESH_READ_FAILED").category, ErrorCategory.HOST_API)
+        self.assertIs(classify_error("SAVE_COMPLETION_UNKNOWN").category, ErrorCategory.HOST_STATE)
+        self.assertIs(classify_error("RE_READ_MISMATCH").category, ErrorCategory.CONFLICT)
+
     def test_error_factory_round_trips_and_allows_context_override(self) -> None:
         error = BridgeError.from_code(
             "DEADLINE_EXCEEDED",

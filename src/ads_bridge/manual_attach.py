@@ -5,7 +5,7 @@ from __future__ import annotations
 import getpass
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib import import_module
@@ -17,7 +17,17 @@ from ads_bridge._json import JSONValue
 from ads_bridge.addon import QT_BACKEND, addon_status, start_addon
 from ads_bridge.ads2025 import create_ads2025_read_facade
 from ads_bridge.dispatcher import OperationHandler
+from ads_bridge.m4_myworkspace_target import create_m4_myworkspace_src3_vac_service
+from ads_bridge.m4_parameter_fixture import create_m4_parameter_fixture_service
 from ads_bridge.operations import DEFAULT_OPERATION_REGISTRY, RAW_DEMO_OPERATION_REGISTRY, OperationRegistry
+from ads_bridge.parameter_handler import (
+    PARAMETER_INSPECT_OPERATION,
+    PARAMETER_PREVIEW_OPERATION,
+    TYPED_PARAMETER_OPERATION_REGISTRY,
+    create_parameter_handlers,
+)
+from ads_bridge.parameter_service import ParameterService
+from ads_bridge.parameter_write import PARAMETER_WRITE_OPERATION
 from ads_bridge.protocol import RequestEnvelope
 from ads_bridge.reports import HealthReport, HealthState
 from ads_bridge.script_execution import create_script_handler
@@ -25,12 +35,20 @@ from ads_bridge.script_execution import create_script_handler
 MANUAL_ATTACH_SCHEMA: Final = "ads-bridge-manual-attach/1"
 _ATTACH_MODE: Final = "manual_console"
 _RAW_DEMO_ATTACH_MODE: Final = "manual_console_raw_demo"
+_M4_PARAMETER_ATTACH_MODE: Final = "manual_console_m4_parameter_fixture"
+_M4_MYWORKSPACE_ATTACH_MODE: Final = "manual_console_m4_myworkspace_src3_vac"
 _READ_ONLY_OPERATIONS: Final = (
     "health",
     "session.inspect",
     "catalog.list",
     "schematic.inspect_active",
     "schematic.inspect",
+)
+_M4_PARAMETER_OPERATIONS: Final = (
+    *_READ_ONLY_OPERATIONS,
+    PARAMETER_INSPECT_OPERATION,
+    PARAMETER_PREVIEW_OPERATION,
+    PARAMETER_WRITE_OPERATION,
 )
 _VERSION_PATTERN: Final = re.compile(r"(?:^|[/\\])ADS(?P<version>\d{4})(?:[/\\]|$)")
 
@@ -97,7 +115,12 @@ def _build_health_handler(de_module: object, *, instance_id: str, started_at: st
     return health
 
 
-def _new_session(socket_path: str, *, raw_demo: bool) -> _ManualAttachSession:
+def _new_session(
+    socket_path: str,
+    *,
+    attach_mode: str,
+    parameter_service_factory: Callable[[], ParameterService] | None = None,
+) -> _ManualAttachSession:
     de_module = import_module("keysight.ads.de")
     facade = create_ads2025_read_facade()
     read_handlers = dict(facade.handlers)
@@ -109,9 +132,23 @@ def _new_session(socket_path: str, *, raw_demo: bool) -> _ManualAttachSession:
         "health": _build_health_handler(de_module, instance_id=instance_id, started_at=started_at),
         **read_handlers,
     }
-    if raw_demo:
+    expected_operations: tuple[str, ...]
+    registry: OperationRegistry
+    if attach_mode == _RAW_DEMO_ATTACH_MODE:
         handlers["script.execute"] = create_script_handler()
-    expected_operations = (*_READ_ONLY_OPERATIONS, "script.execute") if raw_demo else _READ_ONLY_OPERATIONS
+        expected_operations = (*_READ_ONLY_OPERATIONS, "script.execute")
+        registry = RAW_DEMO_OPERATION_REGISTRY
+    elif attach_mode in {_M4_PARAMETER_ATTACH_MODE, _M4_MYWORKSPACE_ATTACH_MODE}:
+        if parameter_service_factory is None:
+            raise RuntimeError("M4 parameter attach requires a server-owned service factory")
+        handlers.update(create_parameter_handlers(parameter_service_factory()))
+        expected_operations = _M4_PARAMETER_OPERATIONS
+        registry = TYPED_PARAMETER_OPERATION_REGISTRY
+    elif attach_mode == _ATTACH_MODE:
+        expected_operations = _READ_ONLY_OPERATIONS
+        registry = DEFAULT_OPERATION_REGISTRY
+    else:
+        raise RuntimeError("manual attach mode is unsupported")
     if tuple(handlers) != expected_operations:
         raise RuntimeError("manual attach operation set changed unexpectedly")
     return _ManualAttachSession(
@@ -119,8 +156,8 @@ def _new_session(socket_path: str, *, raw_demo: bool) -> _ManualAttachSession:
         instance_id=instance_id,
         started_at=started_at,
         handlers=MappingProxyType(handlers),
-        attach_mode=_RAW_DEMO_ATTACH_MODE if raw_demo else _ATTACH_MODE,
-        registry=RAW_DEMO_OPERATION_REGISTRY if raw_demo else DEFAULT_OPERATION_REGISTRY,
+        attach_mode=attach_mode,
+        registry=registry,
     )
 
 
@@ -137,25 +174,33 @@ def _attach_result(
     return result
 
 
-def _manual_attach(socket_path: str, *, raw_demo: bool) -> dict[str, JSONValue]:
+def _manual_attach(
+    socket_path: str,
+    *,
+    attach_mode: str,
+    parameter_service_factory: Callable[[], ParameterService] | None = None,
+) -> dict[str, JSONValue]:
     global _MANUAL_SESSION
 
     if not isinstance(socket_path, str) or not socket_path:
         raise ValueError("manual attach socket_path must be a non-empty string")
-    expected_mode = _RAW_DEMO_ATTACH_MODE if raw_demo else _ATTACH_MODE
     current = addon_status()
     if current.get("running") is True:
         if _MANUAL_SESSION is None:
             raise RuntimeError("a Bridge endpoint not owned by manual attach is already running")
         if _MANUAL_SESSION.socket_path != socket_path or current.get("socket_path") != socket_path:
             raise RuntimeError("a different manual Bridge endpoint is already running")
-        if _MANUAL_SESSION.attach_mode != expected_mode:
+        if _MANUAL_SESSION.attach_mode != attach_mode:
             raise RuntimeError("a different manual Bridge mode is already running")
         return _attach_result(current, session=_MANUAL_SESSION, already_running=True)
     if current.get("running") is not False:
         raise RuntimeError("Bridge lifecycle returned an invalid stopped status")
 
-    session = _new_session(socket_path, raw_demo=raw_demo)
+    session = _new_session(
+        socket_path,
+        attach_mode=attach_mode,
+        parameter_service_factory=parameter_service_factory,
+    )
     started = start_addon(socket_path, session.handlers, registry=session.registry)
     if started.get("running") is not True or started.get("socket_path") != socket_path:
         raise RuntimeError("manual Bridge endpoint did not report the expected ready state")
@@ -170,7 +215,7 @@ def manual_attach_readonly(socket_path: str) -> dict[str, JSONValue]:
     An endpoint not owned by this module is never adopted or replaced.
     """
 
-    return _manual_attach(socket_path, raw_demo=False)
+    return _manual_attach(socket_path, attach_mode=_ATTACH_MODE)
 
 
 def manual_attach_raw_demo(socket_path: str) -> dict[str, JSONValue]:
@@ -180,7 +225,43 @@ def manual_attach_raw_demo(socket_path: str) -> dict[str, JSONValue]:
     intended only for a single-user controlled demo and is not a security sandbox.
     """
 
-    return _manual_attach(socket_path, raw_demo=True)
+    return _manual_attach(socket_path, attach_mode=_RAW_DEMO_ATTACH_MODE)
 
 
-__all__ = ["MANUAL_ATTACH_SCHEMA", "manual_attach_raw_demo", "manual_attach_readonly"]
+def manual_attach_m4_parameter_fixture(
+    socket_path: str,
+    workspace_path: str,
+    reconciliation_state_file: str,
+) -> dict[str, JSONValue]:
+    """Attach the fixed typed SDK endpoint for the single disposable M4 fixture."""
+
+    return _manual_attach(
+        socket_path,
+        attach_mode=_M4_PARAMETER_ATTACH_MODE,
+        parameter_service_factory=lambda: create_m4_parameter_fixture_service(
+            workspace_path,
+            reconciliation_state_file,
+        ),
+    )
+
+
+def manual_attach_m4_myworkspace_src3_vac(
+    socket_path: str,
+    reconciliation_state_file: str,
+) -> dict[str, JSONValue]:
+    """Attach the typed endpoint for the user-approved MyWorkspace SRC3.Vac target."""
+
+    return _manual_attach(
+        socket_path,
+        attach_mode=_M4_MYWORKSPACE_ATTACH_MODE,
+        parameter_service_factory=lambda: create_m4_myworkspace_src3_vac_service(reconciliation_state_file),
+    )
+
+
+__all__ = [
+    "MANUAL_ATTACH_SCHEMA",
+    "manual_attach_m4_myworkspace_src3_vac",
+    "manual_attach_m4_parameter_fixture",
+    "manual_attach_raw_demo",
+    "manual_attach_readonly",
+]

@@ -25,6 +25,10 @@ from ads_bridge.client import (  # noqa: E402
 )
 from ads_bridge.errors import BridgeError  # noqa: E402
 from ads_bridge.operations import RAW_DEMO_OPERATION_REGISTRY  # noqa: E402
+from ads_bridge.parameter_handler import (  # noqa: E402
+    PARAMETER_INSPECT_OPERATION,
+    TYPED_PARAMETER_OPERATION_REGISTRY,
+)
 from ads_bridge.protocol import ProtocolError, decode_request  # noqa: E402
 from ads_bridge.results import ExecutionResult, ExecutionState, encode_result  # noqa: E402
 
@@ -244,6 +248,34 @@ class AdsClientTests(unittest.TestCase):
             observed,
             ["script.execute", "run", {"language": "ael", "source": 'strcat("r0-", "ael");'}, 10_000],
         )
+
+    def test_typed_sdk_transport_uses_only_the_explicit_sdk_registry(self) -> None:
+        observed: list[object] = []
+
+        def sdk_response(frame: bytes) -> bytes:
+            request = decode_request(frame[:-1], registry=TYPED_PARAMETER_OPERATION_REGISTRY)
+            observed.extend((request.operation, request.risk.value, request.payload))
+            return encode_result(ExecutionResult.success(request, data={"accepted": True}))
+
+        fake_socket = _FakeSocket(sdk_response)
+        client = AdsClient.local("/runtime/endpoint.sock")
+        with (
+            mock.patch("ads_bridge.client._validate_local_endpoint", return_value=(1000, 1)),
+            mock.patch("ads_bridge.client._validate_peer_credentials"),
+            mock.patch("ads_bridge.client.socket.socket", return_value=fake_socket),
+        ):
+            result = client.call_sdk_operation(
+                PARAMETER_INSPECT_OPERATION,
+                payload={"constraint_name": "fixture.src1.vdc"},
+            )
+
+        self.assertTrue(result.ok)
+        self.assertEqual(
+            observed,
+            [PARAMETER_INSPECT_OPERATION, "read", {"constraint_name": "fixture.src1.vdc"}],
+        )
+        with self.assertRaises(ProtocolError):
+            client.call_sdk_operation("script.execute", payload={"language": "python", "source": "pass"})
 
     def test_explicit_request_id_is_preserved_for_safe_replay(self) -> None:
         request_id = "00000000-0000-0000-0000-000000000123"

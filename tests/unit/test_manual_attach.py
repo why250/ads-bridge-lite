@@ -20,6 +20,8 @@ from ads_bridge.operations import (  # noqa: E402
     RAW_DEMO_OPERATION_REGISTRY,
     OperationRegistry,
 )
+from ads_bridge.parameter_handler import TYPED_PARAMETER_OPERATION_REGISTRY  # noqa: E402
+from ads_bridge.parameter_service import ParameterService  # noqa: E402
 from ads_bridge.protocol import RequestEnvelope  # noqa: E402
 
 SOCKET_PATH = "/runtime/manual/endpoint.sock"
@@ -134,6 +136,80 @@ class ManualAttachTests(unittest.TestCase):
         self.assertEqual(result["attach_mode"], "manual_console_raw_demo")
         self.assertEqual(tuple(captured_handlers), (*manual_module._READ_ONLY_OPERATIONS, "script.execute"))
         self.assertEqual(captured_registries, [RAW_DEMO_OPERATION_REGISTRY])
+
+    def test_m4_parameter_attach_uses_only_the_fixed_typed_registry_and_service(self) -> None:
+        captured_handlers: dict[str, object] = {}
+        captured_registries: list[OperationRegistry] = []
+        service = object.__new__(ParameterService)
+
+        def start(
+            _socket_path: str,
+            handlers: Mapping[str, object],
+            *,
+            registry: OperationRegistry,
+        ) -> dict[str, JSONValue]:
+            captured_handlers.update(handlers)
+            captured_registries.append(registry)
+            return {"running": True, "socket_path": SOCKET_PATH, "available_operations": list(handlers)}
+
+        with (
+            mock.patch.object(manual_module, "addon_status", return_value={"running": False}),
+            mock.patch.object(manual_module, "start_addon", side_effect=start),
+            mock.patch.object(manual_module, "import_module", return_value=_DeModule()),
+            mock.patch.object(manual_module, "create_ads2025_read_facade", return_value=self._facade()),
+            mock.patch.object(
+                manual_module,
+                "create_m4_parameter_fixture_service",
+                return_value=service,
+            ) as service_factory,
+        ):
+            result = manual_module.manual_attach_m4_parameter_fixture(
+                SOCKET_PATH,
+                "/home/userone/disposable_wrk",
+                "/home/userone/bridge-state/reconciliation.json",
+            )
+
+        self.assertEqual(result["attach_mode"], "manual_console_m4_parameter_fixture")
+        self.assertEqual(tuple(captured_handlers), manual_module._M4_PARAMETER_OPERATIONS)
+        self.assertEqual(captured_registries, [TYPED_PARAMETER_OPERATION_REGISTRY])
+        service_factory.assert_called_once_with(
+            "/home/userone/disposable_wrk",
+            "/home/userone/bridge-state/reconciliation.json",
+        )
+
+    def test_myworkspace_attach_uses_only_the_authorized_service(self) -> None:
+        captured_handlers: dict[str, object] = {}
+        captured_registries: list[OperationRegistry] = []
+        service = object.__new__(ParameterService)
+
+        def start(
+            _socket_path: str,
+            handlers: Mapping[str, object],
+            *,
+            registry: OperationRegistry,
+        ) -> dict[str, JSONValue]:
+            captured_handlers.update(handlers)
+            captured_registries.append(registry)
+            return {"running": True, "socket_path": SOCKET_PATH, "available_operations": list(handlers)}
+
+        journal = "/home/userone/.local/share/ads-bridge/manual/state/myworkspace-src3-vac.json"
+        with (
+            mock.patch.object(manual_module, "addon_status", return_value={"running": False}),
+            mock.patch.object(manual_module, "start_addon", side_effect=start),
+            mock.patch.object(manual_module, "import_module", return_value=_DeModule()),
+            mock.patch.object(manual_module, "create_ads2025_read_facade", return_value=self._facade()),
+            mock.patch.object(
+                manual_module,
+                "create_m4_myworkspace_src3_vac_service",
+                return_value=service,
+            ) as service_factory,
+        ):
+            result = manual_module.manual_attach_m4_myworkspace_src3_vac(SOCKET_PATH, journal)
+
+        self.assertEqual(result["attach_mode"], "manual_console_m4_myworkspace_src3_vac")
+        self.assertEqual(tuple(captured_handlers), manual_module._M4_PARAMETER_OPERATIONS)
+        self.assertEqual(captured_registries, [TYPED_PARAMETER_OPERATION_REGISTRY])
+        service_factory.assert_called_once_with(journal)
 
     def test_readonly_and_raw_demo_modes_cannot_replace_each_other(self) -> None:
         manual_module._MANUAL_SESSION = manual_module._ManualAttachSession(

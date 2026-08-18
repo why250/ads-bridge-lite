@@ -5,9 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Final
+from typing import Final, cast
 
 from ads_bridge._json import JSONValue
 from ads_bridge.parameter_validation import (
@@ -165,6 +166,85 @@ class ChangePreview:
         result = self._unsigned_dict()
         result["preview_sha256"] = self.preview_sha256
         return result
+
+    @classmethod
+    def from_dict(cls, value: Mapping[str, object]) -> ChangePreview:
+        """Parse and cryptographically revalidate one exact Bridge preview."""
+
+        expected = {
+            "schema",
+            "operation",
+            "constraint_name",
+            "constraint_provenance",
+            "constraint_sha256",
+            "policy_sha256",
+            "target",
+            "current",
+            "proposed",
+            "normalization",
+            "risk_class",
+            "required_preconditions",
+            "save_impact",
+            "expected_current_fingerprint",
+            "authorizes_execution",
+            "fresh_snapshot_revalidation_required",
+            "preview_sha256",
+        }
+        if set(value) != expected or value["schema"] != CHANGE_PREVIEW_SCHEMA:
+            raise ValueError("change preview fields do not match the fixed schema")
+        target = value["target"]
+        current = value["current"]
+        proposed = value["proposed"]
+        normalization = value["normalization"]
+        preconditions = value["required_preconditions"]
+        if not all(isinstance(item, Mapping) for item in (target, current, proposed, normalization)):
+            raise ValueError("change preview nested models must be objects")
+        if not isinstance(preconditions, list) or not all(isinstance(item, str) for item in preconditions):
+            raise ValueError("change preview preconditions must be a string list")
+        parsed_current = NormalizedParameterValue.from_dict(cast(Mapping[str, object], current))
+        parsed_proposed = NormalizedParameterValue.from_dict(cast(Mapping[str, object], proposed))
+        if dict(cast(Mapping[str, object], normalization)) != {
+            "value_kind": parsed_proposed.kind.value,
+            "canonical_unit": parsed_proposed.unit,
+            "source_value_retained": False,
+        }:
+            raise ValueError("change preview normalization metadata is invalid")
+        if value["authorizes_execution"] is not False or value["fresh_snapshot_revalidation_required"] is not True:
+            raise ValueError("change preview authorization flags are invalid")
+        string_fields = (
+            "operation",
+            "constraint_name",
+            "constraint_provenance",
+            "constraint_sha256",
+            "policy_sha256",
+            "risk_class",
+            "save_impact",
+            "expected_current_fingerprint",
+            "preview_sha256",
+        )
+        if any(not isinstance(value[field], str) for field in string_fields):
+            raise ValueError("change preview string field has an invalid type")
+        try:
+            risk_class = DesignRiskClass(cast(str, value["risk_class"]))
+            required_preconditions = tuple(PreconditionKind(item) for item in preconditions)
+            save_impact = ChangeSaveImpact(cast(str, value["save_impact"]))
+        except ValueError as exc:
+            raise ValueError("change preview enum field is unsupported") from exc
+        return cls(
+            operation=cast(str, value["operation"]),
+            constraint_name=cast(str, value["constraint_name"]),
+            constraint_provenance=cast(str, value["constraint_provenance"]),
+            constraint_sha256=cast(str, value["constraint_sha256"]),
+            policy_sha256=cast(str, value["policy_sha256"]),
+            target=ParameterTarget.from_dict(cast(Mapping[str, object], target)),
+            current=parsed_current,
+            proposed=parsed_proposed,
+            risk_class=risk_class,
+            required_preconditions=required_preconditions,
+            save_impact=save_impact,
+            expected_current_fingerprint=cast(str, value["expected_current_fingerprint"]),
+            preview_sha256=cast(str, value["preview_sha256"]),
+        )
 
 
 class ChangePreviewService:

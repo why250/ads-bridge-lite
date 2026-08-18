@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from decimal import Context, Decimal, DecimalException, InvalidOperation, localcontext
 from enum import StrEnum
 from types import MappingProxyType
-from typing import Final
+from typing import Final, cast
 
 from ads_bridge._json import JSONValue
 from ads_bridge.catalog import CatalogLevel, CatalogReference
@@ -181,6 +181,27 @@ class ParameterTarget:
             "parameter": self.parameter,
             "instance_definition": self.instance_definition.to_dict(),
         }
+
+    @classmethod
+    def from_dict(cls, value: Mapping[str, object]) -> ParameterTarget:
+        """Parse one exact transport target without inferring any identity."""
+
+        if set(value) != {"view", "instance", "parameter", "instance_definition"}:
+            raise ValueError("parameter target fields do not match the fixed schema")
+        view = value["view"]
+        instance = value["instance"]
+        parameter = value["parameter"]
+        instance_definition = value["instance_definition"]
+        if not isinstance(view, Mapping) or not isinstance(instance_definition, Mapping):
+            raise ValueError("parameter target references must be objects")
+        if not isinstance(instance, str) or not isinstance(parameter, str):
+            raise ValueError("parameter target child identities must be strings")
+        return cls(
+            view=CatalogReference.from_dict(view),
+            instance=instance,
+            parameter=parameter,
+            instance_definition=CatalogReference.from_dict(instance_definition),
+        )
 
 
 @dataclass(frozen=True)
@@ -396,6 +417,27 @@ class NormalizedParameterValue:
         """Return a stable normalized value object."""
 
         return {"kind": self.kind.value, "value": self.value, "unit": self.unit}
+
+    @classmethod
+    def from_dict(cls, value: Mapping[str, object]) -> NormalizedParameterValue:
+        """Parse one exact normalized scalar returned by the Bridge."""
+
+        if set(value) != {"kind", "value", "unit"}:
+            raise ValueError("normalized parameter fields do not match the fixed schema")
+        kind_value = value["kind"]
+        unit = value["unit"]
+        if not isinstance(kind_value, str):
+            raise ValueError("normalized parameter kind must be a string")
+        if unit is not None and not isinstance(unit, str):
+            raise ValueError("normalized parameter unit must be a string or null")
+        try:
+            kind = ParameterValueKind(kind_value)
+        except ValueError as exc:
+            raise ValueError("normalized parameter kind is unsupported") from exc
+        scalar = value["value"]
+        if type(scalar) not in {bool, int, str}:
+            raise ValueError("normalized parameter value must be a scalar")
+        return cls(kind=kind, value=cast(bool | int | str, scalar), unit=unit)
 
 
 @dataclass(frozen=True)

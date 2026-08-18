@@ -86,7 +86,12 @@ from ads_bridge.loader_install import (
     LoaderLayout,
     build_loader_artifact,
 )
-from ads_bridge.manual_attach import MANUAL_ATTACH_SCHEMA, manual_attach_raw_demo, manual_attach_readonly
+from ads_bridge.manual_attach import (
+    MANUAL_ATTACH_SCHEMA,
+    manual_attach_m4_parameter_fixture,
+    manual_attach_raw_demo,
+    manual_attach_readonly,
+)
 from ads_bridge.operations import DEFAULT_OPERATION_REGISTRY, OperationRegistry, OperationSpec, RiskLevel
 from ads_bridge.paging import (
     CATALOG_PAGE_SCHEMA,
@@ -183,6 +188,14 @@ from ads_bridge.schematic import (
     SchematicReadErrorCode,
     SchematicSnapshot,
 )
+from ads_bridge.sdk import (
+    AdsParameterClient,
+    AdsSdk,
+    ParameterApplyResult,
+    ParameterCallResult,
+    ParameterStateView,
+    SdkResponseError,
+)
 from ads_bridge.simulator_runtime import (
     ADS_2025_LAYOUT,
     ADS_2025_LAYOUT_ID,
@@ -277,6 +290,8 @@ __all__ = [
     "AdsClient",
     "AdsReadClient",
     "AdsReadFacade",
+    "AdsParameterClient",
+    "AdsSdk",
     "AdsRuntimeLayout",
     "AdsRuntimeResolution",
     "AdsRuntimeResolver",
@@ -404,9 +419,12 @@ __all__ = [
     "PageSummary",
     "ParameterOwnerKind",
     "ParameterConstraint",
+    "ParameterApplyResult",
+    "ParameterCallResult",
     "ParameterConstraintRegistry",
     "ParameterSnapshot",
     "ParameterState",
+    "ParameterStateView",
     "ParameterTarget",
     "ParameterValidationError",
     "ParameterValidationErrorCode",
@@ -477,6 +495,7 @@ __all__ = [
     "SchematicPageRequest",
     "SchematicSnapshot",
     "SchematicTargetResolver",
+    "SdkResponseError",
     "SessionSnapshot",
     "SessionReadError",
     "SessionReadErrorCode",
@@ -522,6 +541,7 @@ __all__ = [
     "load_profile",
     "iter_available_files",
     "manual_attach_readonly",
+    "manual_attach_m4_parameter_fixture",
     "manual_attach_raw_demo",
     "new_request_id",
     "paginate_catalog",
