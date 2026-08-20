@@ -166,16 +166,12 @@ class ManualAttachTests(unittest.TestCase):
             result = manual_module.manual_attach_m4_parameter_fixture(
                 SOCKET_PATH,
                 "/home/userone/disposable_wrk",
-                "/home/userone/bridge-state/reconciliation.json",
             )
 
         self.assertEqual(result["attach_mode"], "manual_console_m4_parameter_fixture")
         self.assertEqual(tuple(captured_handlers), manual_module._M4_PARAMETER_OPERATIONS)
         self.assertEqual(captured_registries, [TYPED_PARAMETER_OPERATION_REGISTRY])
-        service_factory.assert_called_once_with(
-            "/home/userone/disposable_wrk",
-            "/home/userone/bridge-state/reconciliation.json",
-        )
+        service_factory.assert_called_once_with("/home/userone/disposable_wrk")
 
     def test_myworkspace_attach_uses_only_the_authorized_service(self) -> None:
         captured_handlers: dict[str, object] = {}
@@ -192,7 +188,6 @@ class ManualAttachTests(unittest.TestCase):
             captured_registries.append(registry)
             return {"running": True, "socket_path": SOCKET_PATH, "available_operations": list(handlers)}
 
-        journal = "/home/userone/.local/share/ads-bridge/manual/state/myworkspace-src3-vac.json"
         with (
             mock.patch.object(manual_module, "addon_status", return_value={"running": False}),
             mock.patch.object(manual_module, "start_addon", side_effect=start),
@@ -204,12 +199,12 @@ class ManualAttachTests(unittest.TestCase):
                 return_value=service,
             ) as service_factory,
         ):
-            result = manual_module.manual_attach_m4_myworkspace_src3_vac(SOCKET_PATH, journal)
+            result = manual_module.manual_attach_m4_myworkspace_src3_vac(SOCKET_PATH)
 
         self.assertEqual(result["attach_mode"], "manual_console_m4_myworkspace_src3_vac")
         self.assertEqual(tuple(captured_handlers), manual_module._M4_PARAMETER_OPERATIONS)
         self.assertEqual(captured_registries, [TYPED_PARAMETER_OPERATION_REGISTRY])
-        service_factory.assert_called_once_with(journal)
+        service_factory.assert_called_once_with()
 
     def test_readonly_and_raw_demo_modes_cannot_replace_each_other(self) -> None:
         manual_module._MANUAL_SESSION = manual_module._ManualAttachSession(

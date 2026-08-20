@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ads_bridge.change_preview import ChangePreview, ChangePreviewError, ChangePreviewService
+from ads_bridge.change_preview import ChangePreview, ChangePreviewService
 from ads_bridge.parameter_validation import (
     ParameterConstraintRegistry,
     ParameterState,
@@ -10,17 +10,15 @@ from ads_bridge.parameter_validation import (
     ParameterValidator,
 )
 from ads_bridge.parameter_write import (
+    PARAMETER_WRITE_OPERATION,
     ParameterWriteAdapter,
     ParameterWriteCallFailed,
     ParameterWriteCompletionUnknown,
     ParameterWriteErrorCode,
     ParameterWriteExecutor,
-    ParameterWriteReconciliationStore,
     ParameterWriteRequest,
     ParameterWriteResult,
-    ServerOwnedParameterPreviewVerifier,
 )
-from ads_bridge.policy import DEFAULT_DESIGN_POLICY, DesignPolicyHook
 from ads_bridge.schematic import SchematicSnapshot
 
 
@@ -37,16 +35,13 @@ class ParameterServiceError(RuntimeError):
 
 
 class ParameterService:
-    """Bind one allowlisted constraint to inspect, preview, and apply operations."""
+    """Bind one allowlisted constraint to inspect, preview, and set."""
 
     def __init__(
         self,
         registry: ParameterConstraintRegistry,
         constraint_name: str,
         adapter: ParameterWriteAdapter,
-        reconciliation_store: ParameterWriteReconciliationStore,
-        *,
-        policy: DesignPolicyHook = DEFAULT_DESIGN_POLICY,
     ) -> None:
         """Create one internally consistent server-owned parameter service."""
 
@@ -70,23 +65,13 @@ class ParameterService:
         )
         if any(not callable(getattr(adapter, name, None)) for name in required_adapter_methods):
             raise TypeError("parameter service adapter does not implement the fixed host boundary")
-        if not isinstance(policy, DesignPolicyHook):
-            raise TypeError("parameter service policy must be a DesignPolicyHook")
 
-        preview_service = ChangePreviewService(registry, policy)
         self._constraint_name = constraint_name
         self._target = constraint.target
         self._adapter = adapter
         self._validator = ParameterValidator(registry)
-        self._preview_service = preview_service
-        self._executor = ParameterWriteExecutor(
-            registry,
-            constraint_name,
-            adapter,
-            ServerOwnedParameterPreviewVerifier(preview_service),
-            reconciliation_store,
-            policy=policy,
-        )
+        self._preview_service = ChangePreviewService(registry)
+        self._executor = ParameterWriteExecutor(registry, constraint_name, adapter)
 
     @property
     def constraint_name(self) -> str:
@@ -104,32 +89,23 @@ class ParameterService:
         except ParameterValidationError:
             raise ParameterServiceError(ParameterWriteErrorCode.VALIDATION_FAILED) from None
 
-    def preview(
-        self,
-        constraint_name: str,
-        proposed: bool | int | str,
-        *,
-        expected_current_fingerprint: str,
-    ) -> ChangePreview:
+    def preview(self, constraint_name: str, proposed: bool | int | str) -> ChangePreview:
         """Freshly validate a scalar proposal and return a non-authorizing preview."""
 
         self._require_constraint(constraint_name)
         snapshot = self._fresh_snapshot()
         try:
-            change = self._validator.validate_change(
+            return self._preview_service.preview_proposal(
                 snapshot,
                 constraint_name,
                 proposed,
-                expected_current_fingerprint=expected_current_fingerprint,
+                operation=PARAMETER_WRITE_OPERATION,
             )
-            return self._preview_service.create(change, operation="schematic.parameter.set")
         except ParameterValidationError:
             raise ParameterServiceError(ParameterWriteErrorCode.VALIDATION_FAILED) from None
-        except ChangePreviewError:
-            raise ParameterServiceError(ParameterWriteErrorCode.PREVIEW_REJECTED) from None
 
     def apply(self, request: ParameterWriteRequest) -> ParameterWriteResult:
-        """Execute one freshly revalidated write request without automatic retry."""
+        """Execute one write request without automatic retry."""
 
         return self._executor.execute(request)
 
@@ -139,7 +115,7 @@ class ParameterService:
 
     def _fresh_snapshot(self) -> SchematicSnapshot:
         try:
-            return self._adapter.read_fresh_snapshot(self._target).snapshot
+            return self._adapter.read_fresh_snapshot(self._target)
         except ParameterWriteCallFailed:
             raise ParameterServiceError(ParameterWriteErrorCode.FRESH_READ_FAILED) from None
         except ParameterWriteCompletionUnknown:

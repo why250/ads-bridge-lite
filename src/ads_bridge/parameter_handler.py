@@ -19,28 +19,19 @@ from ads_bridge.parameter_write import (
     ParameterWriteResult,
 )
 from ads_bridge.protocol import RequestEnvelope
-from ads_bridge.schema import ObjectSchema, SchemaValidationError, StringFormat, StringSchema
+from ads_bridge.schema import ObjectSchema, SchemaValidationError, StringSchema
 
 PARAMETER_INSPECT_OPERATION: Final = "schematic.parameter.inspect"
 PARAMETER_PREVIEW_OPERATION: Final = "schematic.parameter.preview"
 
 _INSPECT_PAYLOAD_FIELDS: Final = frozenset({"constraint_name"})
-_PREVIEW_PAYLOAD_FIELDS: Final = frozenset({"constraint_name", "proposed", "expected_current_fingerprint"})
-_WRITE_PAYLOAD_FIELDS: Final = frozenset(
-    {
-        "constraint_name",
-        "proposed",
-        "expected_current_fingerprint",
-        "expected_preview_fingerprint",
-    }
-)
+_PREVIEW_PAYLOAD_FIELDS: Final = frozenset({"constraint_name", "proposed"})
+_WRITE_PAYLOAD_FIELDS: Final = frozenset({"constraint_name", "proposed"})
 
 _POLICY_FAILURES: Final = frozenset(
     {
         ParameterWriteErrorCode.CONSTRAINT_NOT_ALLOWED,
         ParameterWriteErrorCode.VALIDATION_FAILED,
-        ParameterWriteErrorCode.PREVIEW_REJECTED,
-        ParameterWriteErrorCode.POLICY_DENIED,
     }
 )
 
@@ -62,8 +53,6 @@ PARAMETER_WRITE_OPERATION_SPEC: Final = OperationSpec(
         properties={
             "constraint_name": StringSchema(128),
             "proposed": _ParameterScalarSchema(),
-            "expected_current_fingerprint": StringSchema(64, StringFormat.SHA256),
-            "expected_preview_fingerprint": StringSchema(64, StringFormat.SHA256),
         }
     ),
 )
@@ -85,7 +74,6 @@ PARAMETER_PREVIEW_OPERATION_SPEC: Final = OperationSpec(
         properties={
             "constraint_name": StringSchema(128),
             "proposed": _ParameterScalarSchema(),
-            "expected_current_fingerprint": StringSchema(64, StringFormat.SHA256),
         }
     ),
 )
@@ -101,7 +89,7 @@ TYPED_PARAMETER_OPERATION_REGISTRY: Final = OperationRegistry(
 
 
 def create_parameter_handlers(service: ParameterService) -> Mapping[str, OperationHandler]:
-    """Create the exact inspect, preview, and apply handlers for one service."""
+    """Create the exact inspect, preview, and set handlers for one service."""
 
     if not isinstance(service, ParameterService):
         raise TypeError("parameter handlers require a ParameterService")
@@ -136,14 +124,9 @@ def _create_parameter_preview_handler(service: ParameterService) -> OperationHan
         try:
             constraint_name = _constraint_name(request.payload, _PREVIEW_PAYLOAD_FIELDS)
             proposed = request.payload["proposed"]
-            fingerprint = request.payload["expected_current_fingerprint"]
-            if type(proposed) not in {bool, int, str} or not isinstance(fingerprint, str):
-                raise TypeError("parameter preview payload scalar or fingerprint is invalid")
-            return service.preview(
-                constraint_name,
-                cast(bool | int | str, proposed),
-                expected_current_fingerprint=fingerprint,
-            ).to_dict()
+            if type(proposed) not in {bool, int, str}:
+                raise TypeError("parameter preview payload scalar is invalid")
+            return service.preview(constraint_name, cast(bool | int | str, proposed)).to_dict()
         except (TypeError, ValueError):
             return _invalid_request("The parameter-preview payload does not match the fixed schema.")
         except ParameterServiceError as exc:
@@ -170,11 +153,11 @@ def _create_parameter_apply_handler(
         try:
             command = _parse_request(request)
         except (TypeError, ValueError):
-            return _invalid_request("The parameter-write payload does not match the fixed four-field schema.")
+            return _invalid_request("The parameter-write payload does not match the fixed schema.")
 
         result = execute(command)
         encoded = result.to_dict()
-        if result.boundary.succeeded:
+        if result.succeeded:
             return encoded
         error_code = result.error_code
         if error_code is None:  # pragma: no cover - enforced by ParameterWriteResult
@@ -201,8 +184,6 @@ def _parse_request(request: RequestEnvelope) -> ParameterWriteRequest:
         request_id=request.request_id,
         constraint_name=cast(str, payload["constraint_name"]),
         proposed=cast(bool | int | str, proposed),
-        expected_current_fingerprint=cast(str, payload["expected_current_fingerprint"]),
-        expected_preview_fingerprint=cast(str, payload["expected_preview_fingerprint"]),
     )
 
 
@@ -231,11 +212,6 @@ def _service_failure(error: ParameterServiceError) -> BridgeError:
 def _error_layer(code: ParameterWriteErrorCode) -> ErrorLayer:
     if code in _POLICY_FAILURES:
         return ErrorLayer.POLICY
-    if code in {
-        ParameterWriteErrorCode.RECONCILIATION_REQUIRED,
-        ParameterWriteErrorCode.RECONCILIATION_STATE_UNAVAILABLE,
-    }:
-        return ErrorLayer.SERVER
     return ErrorLayer.ADS
 
 

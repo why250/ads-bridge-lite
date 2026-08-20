@@ -1,8 +1,9 @@
 # 原计划各阶段的白话说明
 
 > 本文解释的是重定向前的长期计划，不维护当前任务状态。原文见
-> [2026-08-15 raw bridge 重定向前计划](archive/plan-before-raw-bridge-2026-08-15.md)；
-> 当前应执行的路线只看根目录 [PLAN.md](../../PLAN.md)。
+> [2026-08-15 raw bridge 重定向前计划](archive/plan-before-raw-bridge-2026-08-15.md)。
+> 当前任务、checkbox 和 backlog 只看根目录 [PLAN.md](../../PLAN.md)。
+> 文中的 R0 raw 脚本路线不是当前工作。
 
 ## 一句话结论
 

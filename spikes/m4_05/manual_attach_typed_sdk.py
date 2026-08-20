@@ -13,7 +13,6 @@ RELEASE_ROOT = Path(
 EXPECTED_BUNDLE_SHA256 = "90e61dc262d23a57147f412b4ac7abd159e598f3d5cb05a184718d4c27bd2ada"
 SOCKET_PATH = "/home/userone/.local/share/ads-bridge/manual/socket/endpoint.sock"
 WORKSPACE_PATH = "/home/userone/.local/share/ads-bridge/live/m4-06-20260816-a1_wrk"
-RECONCILIATION_STATE_FILE = "/home/userone/.local/share/ads-bridge/manual/state/m4-parameter-reconciliation.json"
 
 sys.dont_write_bytecode = True
 release_text = str(RELEASE_ROOT)
@@ -28,10 +27,6 @@ loaded_package = Path(_ads_bridge.__file__).resolve()
 if loaded_package != expected_package:
     raise RuntimeError("ADS Bridge M4 attach refused a different loaded release; restart ADS before attaching")
 
-result = manual_attach_m4_parameter_fixture(
-    SOCKET_PATH,
-    WORKSPACE_PATH,
-    RECONCILIATION_STATE_FILE,
-)
+result = manual_attach_m4_parameter_fixture(SOCKET_PATH, WORKSPACE_PATH)
 result["bundle_sha256"] = EXPECTED_BUNDLE_SHA256
 print("ADS_BRIDGE_M4_ATTACH_RESULT=" + json.dumps(result, separators=(",", ":"), sort_keys=True))

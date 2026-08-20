@@ -26,8 +26,6 @@ from ads_bridge.parameter_write import (  # noqa: E402
 from ads_bridge.protocol import PROTOCOL, ProtocolError, RequestEnvelope, decode_request, encode_request  # noqa: E402
 
 REQUEST_ID = "5e6f063f-626c-4b8b-b8e2-8ec9aec54ef8"
-DIGEST_A = "a" * 64
-DIGEST_B = "b" * 64
 
 
 class _RecordingExecutor:
@@ -50,15 +48,8 @@ def _executor(result: object) -> tuple[ParameterWriteExecutor, _RecordingExecuto
     return executor, recording
 
 
-def _request(
-    *, operation: str = PARAMETER_WRITE_OPERATION, payload: dict[str, object] | None = None
-) -> RequestEnvelope:
-    actual_payload: dict[str, object] = {
-        "constraint_name": "fixture.src1.vdc",
-        "proposed": "2 V",
-        "expected_current_fingerprint": DIGEST_A,
-        "expected_preview_fingerprint": DIGEST_B,
-    }
+def _request(*, operation: str = PARAMETER_WRITE_OPERATION, payload: dict[str, object] | None = None) -> RequestEnvelope:
+    actual_payload: dict[str, object] = {"constraint_name": "fixture.src1.vdc", "proposed": "2 V"}
     if payload is not None:
         actual_payload = payload
     return RequestEnvelope(
@@ -79,7 +70,7 @@ def _result(*, succeeded: bool, error_code: ParameterWriteErrorCode | None) -> o
         "succeeded": succeeded,
     }
     return SimpleNamespace(
-        boundary=SimpleNamespace(succeeded=succeeded),
+        succeeded=succeeded,
         error_code=error_code,
         to_dict=lambda: dict(encoded),
     )
@@ -109,22 +100,13 @@ class ParameterWriteHandlerTests(unittest.TestCase):
         self.assertIs(envelope.risk, RiskLevel.WRITE)
         self.assertEqual(decode_request(raw.rstrip(b"\n"), registry=isolated_registry), envelope)
 
-    def test_success_builds_the_only_five_field_internal_request(self) -> None:
+    def test_success_builds_the_constraint_and_proposed_request(self) -> None:
         executor, recording = _executor(_result(succeeded=True, error_code=None))
         outcome = create_parameter_write_handler(executor)(_request())
 
         self.assertNotIsInstance(outcome, BridgeError)
         self.assertEqual(len(recording.requests), 1)
-        self.assertEqual(
-            recording.requests[0],
-            ParameterWriteRequest(
-                REQUEST_ID,
-                "fixture.src1.vdc",
-                "2 V",
-                DIGEST_A,
-                DIGEST_B,
-            ),
-        )
+        self.assertEqual(recording.requests[0], ParameterWriteRequest(REQUEST_ID, "fixture.src1.vdc", "2 V"))
 
     def test_wrong_operation_and_payload_shape_fail_before_execution(self) -> None:
         executor, recording = _executor(_result(succeeded=True, error_code=None))
@@ -137,8 +119,6 @@ class ParameterWriteHandlerTests(unittest.TestCase):
                 payload={
                     "constraint_name": "fixture.src1.vdc",
                     "proposed": "2 V",
-                    "expected_current_fingerprint": DIGEST_A,
-                    "expected_preview_fingerprint": DIGEST_B,
                     "python": "forbidden",
                 }
             )
@@ -147,37 +127,15 @@ class ParameterWriteHandlerTests(unittest.TestCase):
         self.assertEqual([wrong_operation.code, missing.code, extra.code], ["INVALID_REQUEST"] * 3)  # type: ignore[union-attr]
         self.assertEqual(recording.requests, [])
 
-    def test_invalid_scalar_and_digest_fail_before_execution(self) -> None:
+    def test_invalid_scalar_fails_before_execution(self) -> None:
         executor, recording = _executor(_result(succeeded=True, error_code=None))
         handler = create_parameter_write_handler(executor)
-        base = _request().payload
-
-        invalid_scalar = handler(_request(payload={**base, "proposed": ["2 V"]}))
-        invalid_digest = handler(_request(payload={**base, "expected_preview_fingerprint": "not-a-digest"}))
+        invalid_scalar = handler(_request(payload={"constraint_name": "fixture.src1.vdc", "proposed": ["2 V"]}))
 
         self.assertEqual(invalid_scalar.code, "INVALID_REQUEST")  # type: ignore[union-attr]
-        self.assertEqual(invalid_digest.code, "INVALID_REQUEST")  # type: ignore[union-attr]
         self.assertEqual(recording.requests, [])
 
-    def test_reconciliation_failure_is_top_level_non_retryable_server_error(self) -> None:
-        failed = _result(
-            succeeded=False,
-            error_code=ParameterWriteErrorCode.RECONCILIATION_STATE_UNAVAILABLE,
-        )
-        executor, _recording = _executor(failed)
-        outcome = create_parameter_write_handler(executor)(_request())
-
-        self.assertIsInstance(outcome, BridgeError)
-        assert isinstance(outcome, BridgeError)
-        self.assertEqual(outcome.code, "RECONCILIATION_STATE_UNAVAILABLE")
-        self.assertIs(outcome.layer, ErrorLayer.SERVER)
-        self.assertFalse(outcome.retryable)
-        self.assertEqual(
-            outcome.details["parameter_write_result"],
-            failed.to_dict(),  # type: ignore[attr-defined]
-        )
-
-    def test_host_failure_preserves_exact_code_and_recovery_result(self) -> None:
+    def test_host_failure_preserves_exact_code(self) -> None:
         failed = _result(succeeded=False, error_code=ParameterWriteErrorCode.SAVE_COMPLETION_UNKNOWN)
         executor, _recording = _executor(failed)
         outcome = create_parameter_write_handler(executor)(_request())

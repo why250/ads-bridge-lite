@@ -87,7 +87,7 @@ def _error_code(call: object) -> ParameterValidationErrorCode:
 
 
 class ParameterValidationTests(unittest.TestCase):
-    """Verify exact identity, normalization, bounds, and CAS fingerprints."""
+    """Verify exact identity, normalization, bounds, and bounds."""
 
     def test_decimal_current_and_proposal_normalize_to_one_canonical_unit(self) -> None:
         constraint = _decimal_constraint()
@@ -97,8 +97,7 @@ class ParameterValidationTests(unittest.TestCase):
         change = validator.validate_change(
             _snapshot(),
             constraint.name,
-            "2.5 V",
-            expected_current_fingerprint=state.fingerprint,
+            "2.5 V"
         )
 
         self.assertEqual(state.current.to_dict(), {"kind": "decimal", "value": "1", "unit": "V"})
@@ -112,10 +111,8 @@ class ParameterValidationTests(unittest.TestCase):
                 "target": TARGET.to_dict(),
                 "current": {"kind": "decimal", "value": "1", "unit": "V"},
                 "proposed": {"kind": "decimal", "value": "2.5", "unit": "V"},
-                "expected_current_fingerprint": state.fingerprint,
             },
         )
-        self.assertRegex(state.fingerprint, r"^[0-9a-f]{64}$")
 
     def test_target_view_instance_parameter_and_value_presence_are_exact(self) -> None:
         constraint = _decimal_constraint()
@@ -155,30 +152,6 @@ class ParameterValidationTests(unittest.TestCase):
             ParameterValidationErrorCode.PARAMETER_VALUE_UNAVAILABLE,
         )
 
-    def test_fingerprint_binds_target_current_value_and_complete_constraint(self) -> None:
-        constraint = _decimal_constraint()
-        validator = _validator(constraint)
-        state = validator.inspect(_snapshot(), constraint.name)
-        changed_constraint = _decimal_constraint(maximum="6")
-        changed_range = _validator(changed_constraint).inspect(_snapshot(), changed_constraint.name)
-        changed_value = validator.inspect(_snapshot("2000 mV"), constraint.name)
-        equivalent_value = validator.inspect(_snapshot("1 V"), constraint.name)
-
-        self.assertNotEqual(state.fingerprint, changed_range.fingerprint)
-        self.assertNotEqual(state.fingerprint, changed_value.fingerprint)
-        self.assertEqual(state.fingerprint, equivalent_value.fingerprint)
-        self.assertEqual(state.current, equivalent_value.current)
-        self.assertIs(
-            _error_code(
-                lambda: validator.validate_change(
-                    _snapshot("2000 mV"),
-                    constraint.name,
-                    "3 V",
-                    expected_current_fingerprint=state.fingerprint,
-                )
-            ),
-            ParameterValidationErrorCode.FINGERPRINT_MISMATCH,
-        )
 
     def test_type_unit_range_and_read_only_fail_closed(self) -> None:
         constraint = _decimal_constraint()
@@ -198,8 +171,7 @@ class ParameterValidationTests(unittest.TestCase):
                         lambda value=proposed: validator.validate_change(
                             _snapshot(),
                             constraint.name,
-                            value,
-                            expected_current_fingerprint=state.fingerprint,
+                            value
                         )
                     ),
                     code,
@@ -213,8 +185,7 @@ class ParameterValidationTests(unittest.TestCase):
                 lambda: read_only_validator.validate_change(
                     _snapshot(),
                     read_only.name,
-                    "2 V",
-                    expected_current_fingerprint=read_only_state.fingerprint,
+                    "2 V"
                 )
             ),
             ParameterValidationErrorCode.PARAMETER_READ_ONLY,
@@ -283,8 +254,7 @@ class ParameterValidationTests(unittest.TestCase):
                 change = validator.validate_change(
                     _snapshot(current),
                     constraint.name,
-                    proposed,
-                    expected_current_fingerprint=state.fingerprint,
+                    proposed
                 )
                 self.assertEqual(change.proposed.to_dict(), expected)
 
@@ -296,8 +266,7 @@ class ParameterValidationTests(unittest.TestCase):
                 lambda: enum_validator.validate_change(
                     _snapshot("Auto"),
                     enum_constraint.name,
-                    "manual",
-                    expected_current_fingerprint=enum_state.fingerprint,
+                    "manual"
                 )
             ),
             ParameterValidationErrorCode.ENUM_NOT_ALLOWED,
@@ -309,8 +278,7 @@ class ParameterValidationTests(unittest.TestCase):
         empty_change = text_validator.validate_change(
             _snapshot(""),
             text_constraint.name,
-            "",
-            expected_current_fingerprint=empty_state.fingerprint,
+            ""
         )
         self.assertEqual(empty_change.proposed.value, "")
 
@@ -363,8 +331,7 @@ class ParameterValidationTests(unittest.TestCase):
         change = validator.validate_change(
             _snapshot(),
             precise.name,
-            "1.123456789012345678901234567890123456789 V",
-            expected_current_fingerprint=precise_state.fingerprint,
+            "1.123456789012345678901234567890123456789 V"
         )
 
         self.assertEqual(change.proposed.value, "1.123456789012345678901234567890123456789")
@@ -375,8 +342,7 @@ class ParameterValidationTests(unittest.TestCase):
                         lambda value=proposed: validator.validate_change(
                             _snapshot(),
                             precise.name,
-                            value,
-                            expected_current_fingerprint=precise_state.fingerprint,
+                            value
                         )
                     ),
                     ParameterValidationErrorCode.TYPE_MISMATCH,
@@ -391,8 +357,7 @@ class ParameterValidationTests(unittest.TestCase):
             repeated = validator.validate_change(
                 _snapshot(),
                 precise.name,
-                "1.123456789012345678901234567890123456789 V",
-                expected_current_fingerprint=precise_state.fingerprint,
+                "1.123456789012345678901234567890123456789 V"
             )
         self.assertEqual(repeated.proposed, change.proposed)
 
@@ -415,15 +380,12 @@ class ParameterValidationTests(unittest.TestCase):
         constraint = _decimal_constraint()
         state = _validator(constraint).inspect(_snapshot(), constraint.name)
 
-        with self.assertRaisesRegex(ValueError, "fingerprint"):
-            ParameterState(constraint, state.current, "0" * 64)
         with self.assertRaisesRegex(ValueError, "canonical"):
             NormalizedParameterValue(ParameterValueKind.DECIMAL, "01", "V")
         with self.assertRaises(ParameterValidationError) as out_of_range:
             ParameterState(
                 constraint,
                 NormalizedParameterValue(ParameterValueKind.DECIMAL, "6", "V"),
-                "0" * 64,
             )
         self.assertIs(out_of_range.exception.code, ParameterValidationErrorCode.VALUE_OUT_OF_RANGE)
 

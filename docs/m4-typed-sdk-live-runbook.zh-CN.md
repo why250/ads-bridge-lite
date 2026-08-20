@@ -1,7 +1,6 @@
 # M4 typed SDK live 操作手册
 
-> 本文只定义可重复操作，不维护任务状态。当前阶段与 checkbox 只看 [PLAN.md](../PLAN.md)；安全写语义见
-> [M4 安全写规格](plan/m4-loader-and-safe-write.md)。
+> 本文只定义可重复操作，不维护任务状态。当前阶段与 checkbox 只看 [PLAN.md](../PLAN.md)。
 
 ## 已授权边界
 
@@ -30,22 +29,20 @@ exec(compile(open("/home/userone/.local/share/ads-bridge/spikes/m4-myworkspace-v
 
 5. 将 `ADS_BRIDGE_M4_MYWORKSPACE_ATTACH_RESULT=...` 完整一行返回给 agent。
 
-固定 bootstrap 只加载 bundle
-`c753e7654b9047c086c1a429315e96d05bf051c7779f6363dd68727427051d6d`，注册五个 read operation 与
+固定 bootstrap 只加载指定 bundle，注册五个 read operation 与
 `schematic.parameter.inspect/preview/set`；constraint 与 exact target 由 ADS 端持有，调用方不能替换。
 
 ## Agent 执行的 typed smoke
 
 endpoint ready 后，agent 通过公共 `AdsSdk`：
 
-1. inspect 并要求当前值严格归一化为 `0.001 V`；不匹配则在写前停止。
-2. preview/apply `2 mV`，save 后 fresh inspect 必须为 `0.002 V`。
-3. 重放旧 preview，必须作为 stale 拒绝且不得误报成功。
-4. fresh preview/apply 恢复 `1 mV`，final inspect 必须为 `0.001 V`。
-5. 撤销临时 forwarding 与 SSH ControlMaster。
+1. inspect，当前值必须严格归一化为 `0.001 V`；不匹配则在写前停止。
+2. `set("2 mV")`，save 后 fresh inspect 必须为 `0.002 V`。
+3. `set("1 mV")`，final inspect 必须为 `0.001 V`。
+4. 撤销临时 forwarding 与 SSH ControlMaster。
 
-若写请求已发出而后续检查异常，脚本只对同一 exact target fresh inspect，并在必要时 preview/apply 恢复 `1 mV`；不会
-自动重放原写请求。出现 completion unknown 或 reconciliation lock 时停止并保留状态，不扩大恢复范围。
+`preview` 只用于查看当前值和拟议值，不是执行令牌。若写请求已发出而后续检查异常，脚本只对同一 exact target
+fresh inspect，并在必要时 `set("1 mV")` 恢复；不会换 request ID 自动重试。出现 completion unknown 时停止并保留状态。
 
 ## 最终 restart 只读回读
 

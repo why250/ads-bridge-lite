@@ -10,7 +10,6 @@ from typing import Final
 from ads_bridge.ads2025 import Ads2025DesignAdapter
 from ads_bridge.ads2025_parameter_write import Ads2025OrdinaryParameterWriteAdapter
 from ads_bridge.catalog import CatalogReference
-from ads_bridge.parameter_reconciliation import AtomicParameterWriteReconciliationStore
 from ads_bridge.parameter_service import ParameterService
 from ads_bridge.parameter_validation import (
     ParameterConstraint,
@@ -107,13 +106,10 @@ def _design_resolver(
     return resolve
 
 
-def create_m4_myworkspace_src3_vac_service(reconciliation_state_file: str) -> ParameterService:
+def create_m4_myworkspace_src3_vac_service() -> ParameterService:
     """Assemble the only user-approved typed write service for MyWorkspace."""
 
-    workspace = _posix_path(M4_MYWORKSPACE_PATH, field="workspace_path")
-    journal = _posix_path(reconciliation_state_file, field="reconciliation_state_file")
-    if journal == workspace or workspace in journal.parents:
-        raise M4MyWorkspaceConfigurationError("reconciliation state must be outside the design workspace")
+    _posix_path(M4_MYWORKSPACE_PATH, field="workspace_path")
 
     try:
         de_module = import_module("keysight.ads.de")
@@ -134,14 +130,10 @@ def create_m4_myworkspace_src3_vac_service(reconciliation_state_file: str) -> Pa
         db_uu_module,
         _design_resolver(de_module, app_module, design_from_window, target),
     )
-    reconciliation_store = AtomicParameterWriteReconciliationStore(reconciliation_state_file)
-    if not reconciliation_store.cross_process_safe:
-        raise M4MyWorkspaceConfigurationError("the M4 reconciliation store is not cross-process safe")
     return ParameterService(
         registry,
         M4_MYWORKSPACE_CONSTRAINT_NAME,
         adapter,
-        reconciliation_store,
     )
 
 

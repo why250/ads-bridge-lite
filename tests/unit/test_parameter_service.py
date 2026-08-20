@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import sys
 import unittest
 from pathlib import Path
@@ -32,11 +30,8 @@ from ads_bridge.parameter_validation import (  # noqa: E402
 )
 from ads_bridge.parameter_write import (  # noqa: E402
     PARAMETER_WRITE_OPERATION,
-    HostCallReceipt,
-    InMemoryParameterWriteReconciliationGate,
     ParameterWriteCallFailed,
     ParameterWriteErrorCode,
-    SnapshotReadReceipt,
 )
 from ads_bridge.protocol import PROTOCOL, RequestEnvelope  # noqa: E402
 from ads_bridge.schematic import (  # noqa: E402
@@ -64,11 +59,6 @@ CONSTRAINT = ParameterConstraint(
 REGISTRY = ParameterConstraintRegistry((CONSTRAINT,))
 
 
-def _digest(value: object) -> str:
-    encoded = json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"), default=str).encode("ascii")
-    return hashlib.sha256(encoded).hexdigest()
-
-
 def _snapshot(value: str) -> SchematicSnapshot:
     return SchematicSnapshot(
         target=VIEW,
@@ -87,45 +77,39 @@ class _Adapter:
         self.calls: list[str] = []
         self.read_failure: Exception | None = None
 
-    def read_fresh_snapshot(self, target: ParameterTarget) -> SnapshotReadReceipt:
+    def read_fresh_snapshot(self, target: ParameterTarget) -> SchematicSnapshot:
         self.calls.append("read_fresh")
         if self.read_failure is not None:
             raise self.read_failure
         self.assert_target(target)
-        return SnapshotReadReceipt(_snapshot(self.current), _digest("fresh-evidence"), _digest("fresh-identity"))
+        return _snapshot(self.current)
 
-    def open_transaction(self, view: CatalogReference) -> HostCallReceipt:
+    def open_transaction(self, view: CatalogReference) -> None:
         self.calls.append("open")
-        return HostCallReceipt(_digest("open"))
 
-    def mutate_parameter(self, target: ParameterTarget, proposed: object) -> HostCallReceipt:
+    def mutate_parameter(self, target: ParameterTarget, proposed: object) -> None:
         self.calls.append("mutate")
         self.assert_target(target)
         if getattr(proposed, "value", None) != "2":
             raise AssertionError("service used an unexpected normalized proposal")
-        return HostCallReceipt(_digest("mutate"))
 
-    def apply_parameter_update(self, view: CatalogReference) -> HostCallReceipt:
+    def apply_parameter_update(self, view: CatalogReference) -> None:
         self.calls.append("update")
-        return HostCallReceipt(_digest("update"))
 
-    def commit_transaction(self, view: CatalogReference) -> HostCallReceipt:
+    def commit_transaction(self, view: CatalogReference) -> None:
         self.calls.append("commit")
-        return HostCallReceipt(_digest("commit"))
 
-    def rollback_transaction(self, view: CatalogReference) -> HostCallReceipt:
+    def rollback_transaction(self, view: CatalogReference) -> None:
         self.calls.append("rollback")
         self.after = self.current
-        return HostCallReceipt(_digest("rollback"))
 
-    def save_design(self, view: CatalogReference) -> HostCallReceipt:
+    def save_design(self, view: CatalogReference) -> None:
         self.calls.append("save")
-        return HostCallReceipt(_digest("save"), _digest("save-result"))
 
-    def read_back_independently(self, target: ParameterTarget) -> SnapshotReadReceipt:
+    def read_back_independently(self, target: ParameterTarget) -> SchematicSnapshot:
         self.calls.append("read_back")
         self.assert_target(target)
-        return SnapshotReadReceipt(_snapshot(self.after), _digest("back-evidence"), _digest("back-identity"))
+        return _snapshot(self.after)
 
     @staticmethod
     def assert_target(target: ParameterTarget) -> None:
@@ -135,15 +119,7 @@ class _Adapter:
 
 def _service(adapter: _Adapter | None = None) -> tuple[ParameterService, _Adapter]:
     actual = _Adapter() if adapter is None else adapter
-    return (
-        ParameterService(
-            REGISTRY,
-            CONSTRAINT.name,
-            actual,
-            InMemoryParameterWriteReconciliationGate(),
-        ),
-        actual,
-    )
+    return ParameterService(REGISTRY, CONSTRAINT.name, actual), actual
 
 
 def _request(operation: str, risk: RiskLevel, payload: dict[str, object]) -> RequestEnvelope:
@@ -165,30 +141,26 @@ class ParameterServiceTests(unittest.TestCase):
         service, adapter = _service()
 
         state = service.inspect(CONSTRAINT.name)
-        preview = service.preview(
-            CONSTRAINT.name,
-            "2 V",
-            expected_current_fingerprint=state.fingerprint,
-        )
+        preview = service.preview(CONSTRAINT.name, "2 V")
 
         self.assertEqual(adapter.calls, ["read_fresh", "read_fresh"])
         self.assertEqual(state.current.value, "1")
         self.assertEqual(preview.proposed.value, "2")
         self.assertEqual(ChangePreview.from_dict(preview.to_dict()), preview)
 
-    def test_unknown_constraint_stale_state_and_host_read_failure_are_typed(self) -> None:
+    def test_unknown_constraint_invalid_value_and_host_read_failure_are_typed(self) -> None:
         service, adapter = _service()
 
         with self.assertRaises(ParameterServiceError) as unknown:
             service.inspect("fixture.other.parameter")
-        with self.assertRaises(ParameterServiceError) as stale:
-            service.preview(CONSTRAINT.name, "2 V", expected_current_fingerprint="a" * 64)
-        adapter.read_failure = ParameterWriteCallFailed("ADS_READ_FAILED", _digest("read-failed"))
+        with self.assertRaises(ParameterServiceError) as invalid:
+            service.preview(CONSTRAINT.name, "20 V")
+        adapter.read_failure = ParameterWriteCallFailed("ADS_READ_FAILED")
         with self.assertRaises(ParameterServiceError) as read_failed:
             service.inspect(CONSTRAINT.name)
 
         self.assertIs(unknown.exception.code, ParameterWriteErrorCode.CONSTRAINT_NOT_ALLOWED)
-        self.assertIs(stale.exception.code, ParameterWriteErrorCode.VALIDATION_FAILED)
+        self.assertIs(invalid.exception.code, ParameterWriteErrorCode.VALIDATION_FAILED)
         self.assertIs(read_failed.exception.code, ParameterWriteErrorCode.FRESH_READ_FAILED)
         self.assertNotIn("open", adapter.calls)
 
@@ -205,11 +177,7 @@ class ParameterServiceTests(unittest.TestCase):
             _request(
                 PARAMETER_PREVIEW_OPERATION,
                 RiskLevel.READ,
-                {
-                    "constraint_name": CONSTRAINT.name,
-                    "proposed": "2 V",
-                    "expected_current_fingerprint": inspected["fingerprint"],
-                },
+                {"constraint_name": CONSTRAINT.name, "proposed": "2 V"},
             )
         )
         self.assertNotIsInstance(previewed, BridgeError)
@@ -218,12 +186,7 @@ class ParameterServiceTests(unittest.TestCase):
             _request(
                 PARAMETER_WRITE_OPERATION,
                 RiskLevel.WRITE,
-                {
-                    "constraint_name": CONSTRAINT.name,
-                    "proposed": "2 V",
-                    "expected_current_fingerprint": inspected["fingerprint"],
-                    "expected_preview_fingerprint": previewed["preview_sha256"],
-                },
+                {"constraint_name": CONSTRAINT.name, "proposed": "2 V"},
             )
         )
 

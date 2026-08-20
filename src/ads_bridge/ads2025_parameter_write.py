@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, Final, NoReturn, cast
 
-from ads_bridge._json import JSONValue
 from ads_bridge.catalog import CatalogLevel, CatalogReference
 from ads_bridge.parameter_validation import (
     NormalizedParameterValue,
@@ -15,10 +12,8 @@ from ads_bridge.parameter_validation import (
     ParameterValueKind,
 )
 from ads_bridge.parameter_write import (
-    HostCallReceipt,
     ParameterWriteCallFailed,
     ParameterWriteCompletionUnknown,
-    SnapshotReadReceipt,
 )
 from ads_bridge.schematic import MAX_SCHEMATIC_SCAN_ITEMS, AdsSchematicReader, SchematicSnapshot
 
@@ -94,45 +89,41 @@ class Ads2025OrdinaryParameterWriteAdapter:
         self._save_returned = False
         self._read_back_expected = False
 
-    def read_fresh_snapshot(self, target: ParameterTarget) -> SnapshotReadReceipt:
+    def read_fresh_snapshot(self, target: ParameterTarget) -> SchematicSnapshot:
         """Resolve and read the exact design immediately before validation."""
 
         self._require_target(target)
         if self._has_active_write or self._read_back_expected:
-            self._call_failed("ADAPTER_STATE_INVALID", "fresh_read_state")
-        # A pre-transaction validation, preview, policy, or reservation failure
-        # leaves only this read-only wrapper behind. A later request must resolve
-        # and read again instead of being poisoned by the rejected request.
+            self._call_failed("ADAPTER_STATE_INVALID")
         self._fresh_design = None
         design = self._resolve_design(target.view, phase="fresh_resolve")
         snapshot = self._read_snapshot(target.view, design, phase="fresh_read")
         self._fresh_design = design
-        return _snapshot_receipt(snapshot, "fresh")
+        return snapshot
 
-    def open_transaction(self, view: CatalogReference) -> HostCallReceipt:
+    def open_transaction(self, view: CatalogReference) -> None:
         """Open one public ADS transaction for the freshly read exact design."""
 
         self._require_view(view)
         design = self._fresh_design
         if design is None or self._has_active_write or self._save_returned:
-            self._call_failed("ADAPTER_STATE_INVALID", "transaction_open_state")
+            self._call_failed("ADAPTER_STATE_INVALID")
         self._fresh_design = None
         try:
             transaction = self._transaction_type(design, command=_TRANSACTION_COMMAND)
         except BaseException as exc:
-            self._completion_unknown("ADS_TRANSACTION_OPEN_UNKNOWN", "transaction_open", exc)
+            self._completion_unknown("ADS_TRANSACTION_OPEN_UNKNOWN", exc)
         if transaction is None:
-            self._completion_unknown("ADS_TRANSACTION_OPEN_UNKNOWN", "transaction_open_return", None)
+            self._completion_unknown("ADS_TRANSACTION_OPEN_UNKNOWN", None)
         self._active_design = design
         self._active_transaction = transaction
         self._commit_returned = False
-        return HostCallReceipt(_evidence("transaction_open_returned"))
 
     def mutate_parameter(
         self,
         target: ParameterTarget,
         proposed: NormalizedParameterValue,
-    ) -> HostCallReceipt:
+    ) -> None:
         """Assign one rendered scalar to the only exact ordinary ADS parameter."""
 
         self._require_target(target)
@@ -144,12 +135,11 @@ class Ads2025OrdinaryParameterWriteAdapter:
         try:
             cast(Any, parameter).value = rendered
         except BaseException as exc:
-            self._completion_unknown("ADS_PARAMETER_MUTATION_UNKNOWN", "parameter_set", exc)
+            self._completion_unknown("ADS_PARAMETER_MUTATION_UNKNOWN", exc)
         self._active_parameter = parameter
         self._rendered_value = rendered
-        return HostCallReceipt(_evidence("parameter_set_returned"))
 
-    def apply_parameter_update(self, view: CatalogReference) -> HostCallReceipt:
+    def apply_parameter_update(self, view: CatalogReference) -> None:
         """Run one injected typed callback or the default exact post-set read."""
 
         self._require_view(view)
@@ -157,7 +147,7 @@ class Ads2025OrdinaryParameterWriteAdapter:
         parameter = self._active_parameter
         rendered = self._rendered_value
         if parameter is None or rendered is None:
-            self._call_failed("ADAPTER_STATE_INVALID", "parameter_update_state")
+            self._call_failed("ADAPTER_STATE_INVALID")
         if parameter is None or rendered is None:  # pragma: no cover - _call_failed does not return
             raise RuntimeError("unreachable adapter state")
         if self._parameter_update is None:
@@ -165,9 +155,9 @@ class Ads2025OrdinaryParameterWriteAdapter:
                 if _attribute(parameter, "value") != rendered:
                     raise _PostSetValueMismatch
             except _PostSetValueMismatch:
-                self._call_failed("ADS_PARAMETER_UPDATE_FAILED", "post_set_mismatch")
-            except BaseException as exc:
-                self._call_failed("ADS_PARAMETER_UPDATE_FAILED", "post_set_read", exc)
+                self._call_failed("ADS_PARAMETER_UPDATE_FAILED")
+            except BaseException:
+                self._call_failed("ADS_PARAMETER_UPDATE_FAILED")
         else:
             try:
                 self._parameter_update(design, parameter, rendered)
@@ -176,10 +166,9 @@ class Ads2025OrdinaryParameterWriteAdapter:
             except ParameterWriteCompletionUnknown:
                 raise
             except BaseException as exc:
-                self._completion_unknown("ADS_PARAMETER_UPDATE_UNKNOWN", "typed_update", exc)
-        return HostCallReceipt(_evidence("parameter_update_returned"))
+                self._completion_unknown("ADS_PARAMETER_UPDATE_UNKNOWN", exc)
 
-    def commit_transaction(self, view: CatalogReference) -> HostCallReceipt:
+    def commit_transaction(self, view: CatalogReference) -> None:
         """Commit the exact active transaction without claiming persistence."""
 
         self._require_view(view)
@@ -189,14 +178,13 @@ class Ads2025OrdinaryParameterWriteAdapter:
         try:
             commit()
         except BaseException as exc:
-            self._completion_unknown("ADS_TRANSACTION_COMMIT_UNKNOWN", "transaction_commit", exc)
+            self._completion_unknown("ADS_TRANSACTION_COMMIT_UNKNOWN", exc)
         self._active_transaction = None
         self._active_parameter = None
         self._rendered_value = None
         self._commit_returned = True
-        return HostCallReceipt(_evidence("transaction_commit_returned"))
 
-    def rollback_transaction(self, view: CatalogReference) -> HostCallReceipt:
+    def rollback_transaction(self, view: CatalogReference) -> None:
         """Rollback the exact active transaction and discard all adapter handles."""
 
         self._require_view(view)
@@ -206,44 +194,38 @@ class Ads2025OrdinaryParameterWriteAdapter:
         try:
             rollback()
         except BaseException as exc:
-            self._completion_unknown("ADS_TRANSACTION_ROLLBACK_UNKNOWN", "transaction_rollback", exc)
+            self._completion_unknown("ADS_TRANSACTION_ROLLBACK_UNKNOWN", exc)
         self._clear_write_state()
         self._read_back_expected = True
-        return HostCallReceipt(_evidence("transaction_rollback_returned"))
 
-    def save_design(self, view: CatalogReference) -> HostCallReceipt:
-        """Call public ``save_design`` after commit and return a digest identity."""
+    def save_design(self, view: CatalogReference) -> None:
+        """Call public ``save_design`` after commit."""
 
         self._require_view(view)
         design = self._active_design
         if design is None or self._active_transaction is not None or not self._commit_returned or self._save_returned:
-            self._call_failed("ADAPTER_STATE_INVALID", "save_state")
+            self._call_failed("ADAPTER_STATE_INVALID")
         save_design = _callable_attribute(design, "save_design", phase="save_lookup")
         try:
             save_design()
         except BaseException as exc:
-            self._completion_unknown("ADS_SAVE_UNKNOWN", "save_design", exc)
+            self._completion_unknown("ADS_SAVE_UNKNOWN", exc)
         self._active_design = None
         self._commit_returned = False
         self._save_returned = True
         self._read_back_expected = True
-        result_identity = _digest("save_result", self._target.view.to_dict())
-        return HostCallReceipt(
-            evidence_sha256=_evidence("save_returned"),
-            result_identity_sha256=result_identity,
-        )
 
-    def read_back_independently(self, target: ParameterTarget) -> SnapshotReadReceipt:
+    def read_back_independently(self, target: ParameterTarget) -> SchematicSnapshot:
         """Resolve a wrapper again and rebuild the bounded schematic snapshot."""
 
         self._require_target(target)
         if self._has_active_write or not self._read_back_expected or self._fresh_design is not None:
-            self._call_failed("ADAPTER_STATE_INVALID", "independent_read_state")
+            self._call_failed("ADAPTER_STATE_INVALID")
         design = self._resolve_design(target.view, phase="independent_resolve")
         snapshot = self._read_snapshot(target.view, design, phase="independent_read")
         self._save_returned = False
         self._read_back_expected = False
-        return _snapshot_receipt(snapshot, "independent")
+        return snapshot
 
     @property
     def _has_active_write(self) -> bool:
@@ -361,12 +343,12 @@ class Ads2025OrdinaryParameterWriteAdapter:
         self._read_back_expected = False
 
     @staticmethod
-    def _call_failed(code: str, phase: str, exc: BaseException | None = None) -> NoReturn:
-        raise ParameterWriteCallFailed(code, _exception_evidence(phase, exc))
+    def _call_failed(code: str, *_unused: object) -> NoReturn:
+        raise ParameterWriteCallFailed(code)
 
     @staticmethod
-    def _completion_unknown(code: str, phase: str, exc: BaseException | None) -> NoReturn:
-        raise ParameterWriteCompletionUnknown(code, _exception_evidence(phase, exc))
+    def _completion_unknown(code: str, *_unused: object) -> NoReturn:
+        raise ParameterWriteCompletionUnknown(code)
 
 
 def _validate_boolean_tokens(value: Mapping[bool, str] | None) -> dict[bool, str] | None:
@@ -394,10 +376,10 @@ def _attribute(value: object, name: str) -> object:
 def _callable_attribute(value: object, name: str, *, phase: str) -> Callable[[], object]:
     try:
         candidate = _attribute(value, name)
-    except BaseException as exc:
-        raise ParameterWriteCallFailed("ADS_API_UNAVAILABLE", _exception_evidence(phase, exc)) from None
+    except BaseException:
+        raise ParameterWriteCallFailed("ADS_API_UNAVAILABLE") from None
     if not callable(candidate):
-        raise ParameterWriteCallFailed("ADS_API_UNAVAILABLE", _evidence(f"{phase}_invalid"))
+        raise ParameterWriteCallFailed("ADS_API_UNAVAILABLE")
     return cast(Callable[[], object], candidate)
 
 
@@ -426,29 +408,6 @@ def _bounded_indexed(value: object) -> tuple[object, ...]:
     if count > MAX_SCHEMATIC_SCAN_ITEMS:
         raise ValueError("ADS collection exceeds the bound")
     return tuple(collection[index] for index in range(count))
-
-
-def _snapshot_receipt(snapshot: SchematicSnapshot, phase: str) -> SnapshotReadReceipt:
-    identity = _digest("snapshot_identity", snapshot.to_dict())
-    return SnapshotReadReceipt(
-        snapshot=snapshot,
-        evidence_sha256=_digest("snapshot_evidence", phase, identity),
-        result_identity_sha256=identity,
-    )
-
-
-def _exception_evidence(phase: str, exc: BaseException | None) -> str:
-    category = "none" if exc is None else type(exc).__name__[:128]
-    return _digest("ads2025_parameter_write", phase[:128], category)
-
-
-def _evidence(phase: str) -> str:
-    return _digest("ads2025_parameter_write", phase)
-
-
-def _digest(*values: JSONValue) -> str:
-    encoded = json.dumps(values, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("ascii")
-    return hashlib.sha256(encoded).hexdigest()
 
 
 __all__ = [

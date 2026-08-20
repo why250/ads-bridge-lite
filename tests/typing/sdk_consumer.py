@@ -13,7 +13,7 @@ from ads_bridge.sdk import (
 )
 
 
-def inspect_preview_apply(
+def inspect_preview_set(
     sdk: AdsSdk,
 ) -> tuple[ParameterStateView | None, ChangePreview | None, ParameterApplyResult | None]:
     """Exercise the public generic result types without importing internals."""
@@ -24,12 +24,12 @@ def inspect_preview_apply(
     if state is None:
         return None, None, None
 
-    previewed = sdk.parameters.preview(state, "2 V")
+    previewed = sdk.parameters.preview("fixture.src1.vdc", "2 V")
     assert_type(previewed, ParameterCallResult[ChangePreview])
     preview = previewed.value
     if preview is None:
         return state, None, None
 
-    applied = sdk.parameters.apply(preview)
-    assert_type(applied, ParameterCallResult[ParameterApplyResult])
-    return state, preview, applied.value
+    written = sdk.parameters.set("fixture.src1.vdc", "2 V")
+    assert_type(written, ParameterCallResult[ParameterApplyResult])
+    return state, preview, written.value

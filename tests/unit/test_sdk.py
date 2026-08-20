@@ -15,7 +15,6 @@ if str(SOURCE_ROOT) not in sys.path:
 import ads_bridge.sdk as sdk_module  # noqa: E402
 from ads_bridge._json import JSONValue  # noqa: E402
 from ads_bridge.catalog import CatalogReference  # noqa: E402
-from ads_bridge.change_preview import ChangePreview, ChangePreviewService  # noqa: E402
 from ads_bridge.errors import BridgeError, ErrorLayer  # noqa: E402
 from ads_bridge.operations import RiskLevel  # noqa: E402
 from ads_bridge.parameter_handler import (  # noqa: E402
@@ -31,7 +30,6 @@ from ads_bridge.parameter_validation import (  # noqa: E402
     UnitConversion,
 )
 from ads_bridge.parameter_write import PARAMETER_WRITE_OPERATION, ParameterWriteErrorCode  # noqa: E402
-from ads_bridge.policy import DEFAULT_DESIGN_POLICY  # noqa: E402
 from ads_bridge.protocol import PROTOCOL, RequestEnvelope  # noqa: E402
 from ads_bridge.results import ExecutionResult, ExecutionState  # noqa: E402
 from ads_bridge.schematic import (  # noqa: E402
@@ -81,26 +79,6 @@ def _state(value: str = "1000 mV") -> dict[str, JSONValue]:
     return ParameterValidator(REGISTRY).inspect(_snapshot(value), CONSTRAINT.name).to_dict()
 
 
-def _preview() -> dict[str, JSONValue]:
-    validator = ParameterValidator(REGISTRY)
-    snapshot = _snapshot("1000 mV")
-    state = validator.inspect(snapshot, CONSTRAINT.name)
-    change = validator.validate_change(
-        snapshot,
-        CONSTRAINT.name,
-        "2 V",
-        expected_current_fingerprint=state.fingerprint,
-    )
-    return (
-        ChangePreviewService(REGISTRY, DEFAULT_DESIGN_POLICY)
-        .create(
-            change,
-            operation=PARAMETER_WRITE_OPERATION,
-        )
-        .to_dict()
-    )
-
-
 def _apply_result(*, succeeded: bool = True) -> dict[str, JSONValue]:
     before = _state("1000 mV")
     after = _state("2 V") if succeeded else None
@@ -115,14 +93,6 @@ def _apply_result(*, succeeded: bool = True) -> dict[str, JSONValue]:
         "error_code": error_code,
         "before": before,
         "after": after,
-        "save_result_identity_sha256": "a" * 64 if succeeded else None,
-        "re_read_result_identity_sha256": "b" * 64 if succeeded else None,
-        "audit_trace_sha256": "c" * 64,
-        "write_boundary": {
-            "outcome": outcome,
-            "succeeded": succeeded,
-            "recovery_requirements": [],
-        },
     }
 
 
@@ -165,13 +135,13 @@ class _Caller:
 
 if TYPE_CHECKING:
 
-    def _typing_contract(sdk: AdsSdk, preview: ChangePreview) -> None:
+    def _typing_contract(sdk: AdsSdk) -> None:
         assert_type(sdk.parameters.inspect(CONSTRAINT.name), ParameterCallResult[ParameterStateView])
-        assert_type(sdk.parameters.apply(preview), ParameterCallResult[ParameterApplyResult])
+        assert_type(sdk.parameters.set(CONSTRAINT.name, "2 V"), ParameterCallResult[ParameterApplyResult])
 
 
 class AdsSdkTests(unittest.TestCase):
-    """Verify the curated API, typed parsing, and preview-bound request construction."""
+    """Verify the curated API and typed parsing."""
 
     def test_sdk_module_has_one_small_explicit_public_surface(self) -> None:
         self.assertEqual(
@@ -190,11 +160,19 @@ class AdsSdkTests(unittest.TestCase):
             ],
         )
 
-    def test_inspect_preview_apply_builds_requests_from_typed_models(self) -> None:
+    def test_inspect_preview_set_send_constraint_and_proposed_value(self) -> None:
+        from ads_bridge.change_preview import ChangePreviewService
+
+        preview = ChangePreviewService(REGISTRY).preview_proposal(
+            _snapshot("1000 mV"),
+            CONSTRAINT.name,
+            "2 V",
+            operation=PARAMETER_WRITE_OPERATION,
+        )
         caller = _Caller(
             {
                 PARAMETER_INSPECT_OPERATION: _success(PARAMETER_INSPECT_OPERATION, _state()),
-                PARAMETER_PREVIEW_OPERATION: _success(PARAMETER_PREVIEW_OPERATION, _preview()),
+                PARAMETER_PREVIEW_OPERATION: _success(PARAMETER_PREVIEW_OPERATION, preview.to_dict()),
                 PARAMETER_WRITE_OPERATION: _success(PARAMETER_WRITE_OPERATION, _apply_result()),
             }
         )
@@ -202,26 +180,21 @@ class AdsSdkTests(unittest.TestCase):
 
         inspected = sdk.parameters.inspect(CONSTRAINT.name)
         assert inspected.value is not None
-        previewed = sdk.parameters.preview(inspected.value, "2 V")
+        previewed = sdk.parameters.preview(CONSTRAINT.name, "2 V")
         assert previewed.value is not None
-        applied = sdk.parameters.apply(previewed.value)
+        written = sdk.parameters.set(CONSTRAINT.name, "2 V")
 
-        self.assertTrue(applied.ok)
-        self.assertIsNotNone(applied.value)
+        self.assertTrue(written.ok)
+        self.assertIsNotNone(written.value)
+        self.assertEqual(inspected.value.current.value, "1")
+        self.assertEqual(previewed.value.proposed.value, "2")
         self.assertEqual(
             [operation for operation, _payload in caller.calls],
-            [
-                PARAMETER_INSPECT_OPERATION,
-                PARAMETER_PREVIEW_OPERATION,
-                PARAMETER_WRITE_OPERATION,
-            ],
+            [PARAMETER_INSPECT_OPERATION, PARAMETER_PREVIEW_OPERATION, PARAMETER_WRITE_OPERATION],
         )
-        apply_payload = caller.calls[-1][1]
-        assert apply_payload is not None
-        self.assertEqual(apply_payload["proposed"], "2 V")
-        self.assertEqual(apply_payload["expected_preview_fingerprint"], previewed.value.preview_sha256)
+        self.assertEqual(caller.calls[-1][1], {"constraint_name": CONSTRAINT.name, "proposed": "2 V"})
 
-    def test_failed_apply_preserves_typed_attempt_details(self) -> None:
+    def test_failed_set_preserves_typed_attempt_details(self) -> None:
         failure_data = _apply_result(succeeded=False)
         error = BridgeError.from_code(
             ParameterWriteErrorCode.VALIDATION_FAILED.value,
@@ -235,20 +208,8 @@ class AdsSdkTests(unittest.TestCase):
             error=error,
             execution_state=ExecutionState.COMPLETED,
         )
-        caller = _Caller({PARAMETER_WRITE_OPERATION: failed})
-        preview = ChangePreviewService(REGISTRY, DEFAULT_DESIGN_POLICY).create(
-            ParameterValidator(REGISTRY).validate_change(
-                _snapshot("1000 mV"),
-                CONSTRAINT.name,
-                "2 V",
-                expected_current_fingerprint=ParameterValidator(REGISTRY)
-                .inspect(_snapshot("1000 mV"), CONSTRAINT.name)
-                .fingerprint,
-            ),
-            operation=PARAMETER_WRITE_OPERATION,
-        )
 
-        result = AdsSdk(caller).parameters.apply(preview)
+        result = AdsSdk(_Caller({PARAMETER_WRITE_OPERATION: failed})).parameters.set(CONSTRAINT.name, "2 V")
 
         self.assertFalse(result.ok)
         self.assertIsNotNone(result.value)
@@ -270,19 +231,8 @@ class AdsSdkTests(unittest.TestCase):
             error=error,
             execution_state=ExecutionState.COMPLETED,
         )
-        preview = ChangePreviewService(REGISTRY, DEFAULT_DESIGN_POLICY).create(
-            ParameterValidator(REGISTRY).validate_change(
-                _snapshot("1000 mV"),
-                CONSTRAINT.name,
-                "2 V",
-                expected_current_fingerprint=ParameterValidator(REGISTRY)
-                .inspect(_snapshot("1000 mV"), CONSTRAINT.name)
-                .fingerprint,
-            ),
-            operation=PARAMETER_WRITE_OPERATION,
-        )
         with self.assertRaises(SdkResponseError):
-            AdsSdk(_Caller({PARAMETER_WRITE_OPERATION: malformed_failure})).parameters.apply(preview)
+            AdsSdk(_Caller({PARAMETER_WRITE_OPERATION: malformed_failure})).parameters.set(CONSTRAINT.name, "2 V")
 
 
 if __name__ == "__main__":

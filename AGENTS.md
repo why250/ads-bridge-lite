@@ -1,9 +1,93 @@
 # Project agent rules
 
+ads-bridge-lite is a thin bridge that lets an Agent use ADS. It is not a
+remote-control infrastructure platform.
+
+If a piece of code does not clearly help
+`read → modify → simulate → get result`, it should not exist by default.
+
+## Product goal
+
+ads-bridge-lite is a small automation bridge for a single user controlling a
+single running ADS GUI, locally or through SSH.
+
+The primary workflow is:
+
+connect
+→ inspect schematic
+→ read/change parameter
+→ save
+→ run simulation
+→ read result
+
+Optimize for this workflow, not for a hypothetical general-purpose remote
+execution platform.
+
+Current delivery, checkbox, and stop condition live only in `PLAN.md`.
+Do not treat `docs/plan/reference-parity.md`, M4A–M8 specs, or the archived R0
+route as the current backlog.
+
+## Simplicity first
+
+- Prefer deleting code over adding abstractions.
+- Prefer a direct implementation over a generic framework.
+- Reuse existing modules before creating new modules.
+- Do not add infrastructure for hypothetical future requirements.
+- Do not generalize a feature until at least two real existing use cases need it.
+
+Unless required by a currently observed failure, do NOT introduce:
+
+- hashing/fingerprinting
+- CAS systems
+- request caches
+- persistent state
+- reconciliation frameworks
+- transaction frameworks
+- generic policy engines
+- distributed scheduling
+- multi-user support
+- concurrency frameworks
+- new protocol layers
+- background daemons
+- HTTP services
+
+A mechanism may only be added when it solves a concrete, reproducible problem
+in the current ADS workflow.
+
+Do not use robust, production ready, reliable, comprehensive, future proof,
+secure, generic, or extensible as task goals. Those words generate complexity.
+
+## Scope control
+
+Before changing code:
+
+1. Read the current delivery section of PLAN.md.
+2. Read only the specification directly relevant to the task.
+3. Do not recursively study historical documents unless required.
+
+Do not fix unrelated code discovered during the task.
+
+Do not expand the task because an adjacent improvement appears useful.
+
 ## Verification cadence
 
-- 开发过程中，只对本次修改的文件运行 Ruff、格式与类型检查。
-- 一个功能完成时，只运行该功能直接相关的单元测试和静态检查。
-- 仅在冻结 release、提交 PR、正式交付或用户明确要求时运行完整门禁。
-- 文档或状态更新后，不重复运行与其无关的 Python 全量检查。
-- 若定向检查暴露既有全仓问题，只报告并保持范围，不顺手修改无关历史文件。
+- During development, test only changed files and directly related tests.
+- After one feature is complete, run only its relevant tests.
+- Run the full quality gate only for release, PR, formal delivery, or when
+  explicitly requested.
+- After documentation or status updates, do not rerun unrelated full-repo
+  Python checks.
+- If a scoped check exposes an existing repo-wide issue, report it and keep
+  the scope; do not fix unrelated historical files.
+- Do not add tests for hypothetical failure modes.
+- Do not assert digest formats, fingerprint tampering, or workspace hash tables.
+
+## Stop rule
+
+When the requested user-visible workflow works, its relevant test passes, and
+no observed regression remains:
+
+STOP.
+
+Do not continue refactoring, hardening, generalizing, documenting, or testing
+unrelated areas.

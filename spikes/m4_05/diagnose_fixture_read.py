@@ -88,7 +88,6 @@ def main() -> int:
             "constraint_provenance": None if parameter_state is None else parameter_state.constraint_provenance,
             "target": None if parameter_state is None else parameter_state.target.to_dict(),
             "current": None if parameter_state is None else parameter_state.current.to_dict(),
-            "fingerprint": None if parameter_state is None else parameter_state.fingerprint,
         },
         "forwarding_stopped": not forwarding.active,
     }

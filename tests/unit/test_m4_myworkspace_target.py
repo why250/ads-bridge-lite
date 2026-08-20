@@ -22,8 +22,6 @@ from ads_bridge.m4_myworkspace_target import (  # noqa: E402
 )
 from ads_bridge.parameter_validation import ParameterValueKind  # noqa: E402
 
-JOURNAL = "/home/userone/.local/share/ads-bridge/manual/state/myworkspace-src3-vac-reconciliation.json"
-
 
 class M4MyWorkspaceTargetTests(unittest.TestCase):
     """Verify the exact authorized identity, constraint, and host assembly."""
@@ -79,7 +77,6 @@ class M4MyWorkspaceTargetTests(unittest.TestCase):
         pde_app_module = object()
         adapter = object()
         design_from_window = object()
-        store = SimpleNamespace(cross_process_safe=True)
         service = object()
         with (
             mock.patch.object(
@@ -98,26 +95,21 @@ class M4MyWorkspaceTargetTests(unittest.TestCase):
                 "Ads2025OrdinaryParameterWriteAdapter",
                 return_value=adapter,
             ) as adapter_type,
-            mock.patch.object(
-                target_module,
-                "AtomicParameterWriteReconciliationStore",
-                return_value=store,
-            ) as store_type,
             mock.patch.object(target_module, "ParameterService", return_value=service) as service_type,
         ):
-            result = target_module.create_m4_myworkspace_src3_vac_service(JOURNAL)
+            result = target_module.create_m4_myworkspace_src3_vac_service()
 
         self.assertIs(result, service)
         target = adapter_type.call_args.args[0]
         registry = service_type.call_args.args[0]
         self.assertEqual(target, target_module._target())
         self.assertEqual(registry[M4_MYWORKSPACE_CONSTRAINT_NAME], target_module._constraint(target))
-        self.assertEqual(service_type.call_args.args[1:], (M4_MYWORKSPACE_CONSTRAINT_NAME, adapter, store))
-        store_type.assert_called_once_with(JOURNAL)
+        self.assertEqual(service_type.call_args.args[1:], (M4_MYWORKSPACE_CONSTRAINT_NAME, adapter))
 
-    def test_factory_rejects_journal_inside_workspace(self) -> None:
-        with self.assertRaisesRegex(M4MyWorkspaceConfigurationError, "outside"):
-            target_module.create_m4_myworkspace_src3_vac_service(f"{M4_MYWORKSPACE_PATH}/journal.json")
+    def test_factory_rejects_invalid_workspace_path(self) -> None:
+        with mock.patch.object(target_module, "M4_MYWORKSPACE_PATH", "relative"):
+            with self.assertRaises(M4MyWorkspaceConfigurationError):
+                target_module.create_m4_myworkspace_src3_vac_service()
 
 
 if __name__ == "__main__":

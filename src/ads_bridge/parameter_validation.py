@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import re
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
@@ -23,7 +21,6 @@ MAX_PARAMETER_VALUE_CODEPOINTS: Final = 4_096
 MAX_PARAMETER_UNITS: Final = 32
 MAX_PARAMETER_ENUM_VALUES: Final = 256
 _CONSTRAINT_NAME_PATTERN: Final = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
-_SHA256_PATTERN: Final = re.compile(r"^[0-9a-f]{64}$")
 _DECIMAL_PATTERN: Final = re.compile(
     r"^(?P<number>[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"
     r"(?: (?P<unit>[^\s]+))?$"
@@ -49,7 +46,6 @@ class ParameterValidationErrorCode(StrEnum):
     PARAMETER_NOT_FOUND = "parameter_not_found"
     PARAMETER_VALUE_UNAVAILABLE = "parameter_value_unavailable"
     PARAMETER_READ_ONLY = "parameter_read_only"
-    FINGERPRINT_MISMATCH = "fingerprint_mismatch"
     TYPE_MISMATCH = "type_mismatch"
     UNIT_NOT_ALLOWED = "unit_not_allowed"
     VALUE_OUT_OF_RANGE = "value_out_of_range"
@@ -321,7 +317,7 @@ class ParameterConstraint:
             raise ValueError("only boolean constraints may declare boolean_values")
 
     def to_dict(self) -> dict[str, JSONValue]:
-        """Return the complete constraint semantics used by state fingerprints."""
+        """Return the complete constraint semantics."""
 
         return {
             "name": self.name,
@@ -442,11 +438,10 @@ class NormalizedParameterValue:
 
 @dataclass(frozen=True)
 class ParameterState:
-    """Validated current value and its exact target-bound fingerprint."""
+    """Validated current value for one allowlisted parameter."""
 
     constraint: ParameterConstraint
     current: NormalizedParameterValue
-    fingerprint: str
 
     def __post_init__(self) -> None:
         """Validate an immutable current-state result."""
@@ -455,11 +450,7 @@ class ParameterState:
             self.current, NormalizedParameterValue
         ):
             raise TypeError("state constraint and current value are invalid")
-        if not isinstance(self.fingerprint, str) or _SHA256_PATTERN.fullmatch(self.fingerprint) is None:
-            raise ValueError("state fingerprint must be a lowercase SHA-256")
         _validate_normalized_value(self.current, self.constraint)
-        if self.fingerprint != _parameter_fingerprint(self.constraint, self.current):
-            raise ValueError("state fingerprint does not match the complete constraint and current value")
 
     @property
     def constraint_name(self) -> str:
@@ -482,13 +473,12 @@ class ParameterState:
             "constraint_provenance": self.constraint.provenance,
             "target": self.target.to_dict(),
             "current": self.current.to_dict(),
-            "fingerprint": self.fingerprint,
         }
 
 
 @dataclass(frozen=True)
 class ValidatedParameterChange:
-    """A normalized proposal bound to one validated current fingerprint."""
+    """A normalized proposal bound to one validated current state."""
 
     state: ParameterState
     proposed: NormalizedParameterValue
@@ -517,7 +507,6 @@ class ValidatedParameterChange:
             "target": self.state.target.to_dict(),
             "current": self.state.current.to_dict(),
             "proposed": self.proposed.to_dict(),
-            "expected_current_fingerprint": self.state.fingerprint,
         }
 
 
@@ -555,31 +544,18 @@ class ParameterValidator:
                 "The current parameter value was not included in the snapshot.",
             )
         current = self._normalize(parameter.value, constraint)
-        fingerprint = _parameter_fingerprint(constraint, current)
-        return ParameterState(constraint, current, fingerprint)
+        return ParameterState(constraint, current)
 
     def validate_change(
         self,
         snapshot: SchematicSnapshot,
         constraint_name: str,
         proposed: object,
-        *,
-        expected_current_fingerprint: str,
     ) -> ValidatedParameterChange:
-        """Validate target, current CAS fingerprint, writability, and proposal."""
+        """Validate target, writability, and the proposed value."""
 
-        if (
-            not isinstance(expected_current_fingerprint, str)
-            or _SHA256_PATTERN.fullmatch(expected_current_fingerprint) is None
-        ):
-            raise ValueError("expected_current_fingerprint must be a lowercase SHA-256")
         constraint = self._constraint(constraint_name)
         state = self.inspect(snapshot, constraint_name)
-        if state.fingerprint != expected_current_fingerprint:
-            raise ParameterValidationError(
-                ParameterValidationErrorCode.FINGERPRINT_MISMATCH,
-                "The current parameter fingerprint changed before validation.",
-            )
         if not constraint.writable:
             raise ParameterValidationError(
                 ParameterValidationErrorCode.PARAMETER_READ_ONLY,
@@ -782,19 +758,6 @@ def _validate_normalized_value(value: NormalizedParameterValue, constraint: Para
     elif value.kind is ParameterValueKind.TEXT:
         if not isinstance(value.value, str) or len(value.value) > constraint.max_text_codepoints:
             raise ValueError("normalized text value is outside the constraint")
-
-
-def _parameter_fingerprint(
-    constraint: ParameterConstraint,
-    current: NormalizedParameterValue,
-) -> str:
-    payload = {
-        "schema": PARAMETER_STATE_SCHEMA,
-        "constraint": constraint.to_dict(),
-        "current": current.to_dict(),
-    }
-    encoded = json.dumps(payload, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("ascii")
-    return hashlib.sha256(encoded).hexdigest()
 
 
 __all__ = [

@@ -1,8 +1,7 @@
-"""Run the M4 typed inspect-preview-apply-stale-restore smoke through one forwarding."""
+"""Run the M4 typed inspect-set-restore smoke through one forwarding."""
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import sys
@@ -30,11 +29,6 @@ PROFILE_ENVIRONMENT: Final = {
 ResultValue = TypeVar("ResultValue")
 
 
-def _digest(value: object) -> str:
-    encoded = json.dumps(value, ensure_ascii=True, separators=(",", ":"), sort_keys=True, default=str).encode("ascii")
-    return hashlib.sha256(encoded).hexdigest()
-
-
 def _summary(result: ParameterCallResult[ResultValue]) -> dict[str, object]:
     execution = result.execution
     return {
@@ -44,7 +38,6 @@ def _summary(result: ParameterCallResult[ResultValue]) -> dict[str, object]:
         "status": execution.status.value,
         "execution_state": execution.execution_state.value,
         "error_code": None if execution.error is None else execution.error.code,
-        "response_sha256": _digest(execution.to_dict()),
     }
 
 
@@ -61,8 +54,6 @@ def _apply_summary(result: ParameterApplyResult) -> dict[str, object]:
         "outcome": result.outcome.value,
         "succeeded": result.succeeded,
         "error_code": None if result.error_code is None else result.error_code.value,
-        "audit_trace_sha256": result.audit_trace_sha256,
-        "recovery_requirements": [item.value for item in result.recovery_requirements],
     }
 
 
@@ -76,11 +67,9 @@ def _restore_after_interruption(sdk: AdsSdk) -> None:
     state = _require_value(inspected, "interruption recovery inspect")
     if _is_baseline(state):
         return
-    previewed = sdk.parameters.preview(state, "1 kOhm", deadline_ms=15_000)
-    preview = _require_value(previewed, "interruption recovery preview")
-    applied = sdk.parameters.apply(preview, deadline_ms=30_000)
-    outcome = _require_value(applied, "interruption recovery apply")
-    if not applied.ok or not outcome.succeeded:
+    restored = sdk.parameters.set(CONSTRAINT_NAME, "1 kOhm", deadline_ms=30_000)
+    outcome = _require_value(restored, "interruption recovery set")
+    if not restored.ok or not outcome.succeeded:
         raise RuntimeError("M4 live interruption recovery could not restore the disposable baseline")
 
 
@@ -108,19 +97,13 @@ def main() -> int:
             sdk = AdsSdk.forwarded(profile.local_port, timeout_seconds=30.0)
             initial_call = sdk.parameters.inspect(CONSTRAINT_NAME, deadline_ms=15_000)
             initial = _require_value(initial_call, "initial inspect")
-            preview_call = sdk.parameters.preview(initial, "2 kOhm", deadline_ms=15_000)
-            preview = _require_value(preview_call, "mutation preview")
             mutation_attempted = True
-            applied_call = sdk.parameters.apply(preview, deadline_ms=30_000)
-            applied = _require_value(applied_call, "mutation apply")
-            stale_call = sdk.parameters.apply(preview, deadline_ms=30_000)
-            stale = _require_value(stale_call, "stale apply")
+            applied_call = sdk.parameters.set(CONSTRAINT_NAME, "2 kOhm", deadline_ms=30_000)
+            applied = _require_value(applied_call, "mutation set")
             changed_call = sdk.parameters.inspect(CONSTRAINT_NAME, deadline_ms=15_000)
             changed = _require_value(changed_call, "changed inspect")
-            restore_preview_call = sdk.parameters.preview(changed, "1 kOhm", deadline_ms=15_000)
-            restore_preview = _require_value(restore_preview_call, "restore preview")
-            restored_call = sdk.parameters.apply(restore_preview, deadline_ms=30_000)
-            restored = _require_value(restored_call, "restore apply")
+            restored_call = sdk.parameters.set(CONSTRAINT_NAME, "1 kOhm", deadline_ms=30_000)
+            restored = _require_value(restored_call, "restore set")
             final_call = sdk.parameters.inspect(CONSTRAINT_NAME, deadline_ms=15_000)
             final = _require_value(final_call, "final inspect")
             baseline_restored = restored_call.ok and restored.succeeded and _is_baseline(final)
@@ -137,7 +120,6 @@ def main() -> int:
     checks = {
         "initial_is_baseline": initial.current.value == "1000" and initial.current.unit == "Ohm",
         "apply_succeeded": applied_call.ok and applied.succeeded,
-        "stale_rejected": not stale_call.ok and not stale.succeeded and stale.error_code is not None,
         "changed_is_requested": changed.current.value == "2000" and changed.current.unit == "Ohm",
         "restore_succeeded": restored_call.ok and restored.succeeded,
         "final_is_baseline": final.current.value == "1000" and final.current.unit == "Ohm",
@@ -151,16 +133,12 @@ def main() -> int:
         "target": initial.target.to_dict(),
         "calls": {
             "initial": _summary(initial_call),
-            "preview": _summary(preview_call),
             "apply": _summary(applied_call),
-            "stale": _summary(stale_call),
             "changed": _summary(changed_call),
-            "restore_preview": _summary(restore_preview_call),
             "restore": _summary(restored_call),
             "final": _summary(final_call),
         },
         "apply": _apply_summary(applied),
-        "stale": _apply_summary(stale),
         "restore": _apply_summary(restored),
     }
     print(json.dumps(evidence, ensure_ascii=False, separators=(",", ":"), sort_keys=True))

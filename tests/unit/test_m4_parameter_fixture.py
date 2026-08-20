@@ -22,7 +22,6 @@ from ads_bridge.m4_parameter_fixture import (  # noqa: E402
 from ads_bridge.parameter_validation import ParameterValueKind  # noqa: E402
 
 WORKSPACE = "/home/userone/.local/share/ads-bridge/live/m4-06-20260816-a1_wrk"
-JOURNAL = "/home/userone/.local/share/ads-bridge/state/m4-parameter-reconciliation.json"
 
 
 class M4ParameterFixtureTests(unittest.TestCase):
@@ -68,14 +67,13 @@ class M4ParameterFixtureTests(unittest.TestCase):
         with self.assertRaisesRegex(M4ParameterFixtureConfigurationError, "window resolver"):
             resolver(target.view)
 
-    def test_factory_assembles_adapter_store_and_service_without_caller_policy(self) -> None:
+    def test_factory_assembles_adapter_and_service(self) -> None:
         design_type = type("Design", (), {})
         de_module = SimpleNamespace(db_uu=SimpleNamespace(Design=design_type))
         app_module = object()
         pde_app_module = object()
         adapter = object()
         design_from_window = object()
-        store = SimpleNamespace(cross_process_safe=True)
         service = object()
         with (
             mock.patch.object(
@@ -98,46 +96,21 @@ class M4ParameterFixtureTests(unittest.TestCase):
                 "Ads2025OrdinaryParameterWriteAdapter",
                 return_value=adapter,
             ) as adapter_type,
-            mock.patch.object(
-                fixture_module,
-                "AtomicParameterWriteReconciliationStore",
-                return_value=store,
-            ) as store_type,
             mock.patch.object(fixture_module, "ParameterService", return_value=service) as service_type,
         ):
-            result = fixture_module.create_m4_parameter_fixture_service(WORKSPACE, JOURNAL)
+            result = fixture_module.create_m4_parameter_fixture_service(WORKSPACE)
 
         self.assertIs(result, service)
         target = adapter_type.call_args.args[0]
         registry = service_type.call_args.args[0]
         self.assertEqual(target, fixture_module._target(WORKSPACE))
         self.assertEqual(registry[M4_PARAMETER_CONSTRAINT_NAME], fixture_module._constraint(target))
-        self.assertEqual(service_type.call_args.args[1:], (M4_PARAMETER_CONSTRAINT_NAME, adapter, store))
-        store_type.assert_called_once_with(JOURNAL)
+        self.assertEqual(service_type.call_args.args[1:], (M4_PARAMETER_CONSTRAINT_NAME, adapter))
         design_adapter_type.assert_called_once_with(pde_app_module, design_type)
 
-    def test_factory_rejects_unsafe_paths_and_non_posix_reconciliation(self) -> None:
-        with self.assertRaisesRegex(M4ParameterFixtureConfigurationError, "outside"):
-            fixture_module.create_m4_parameter_fixture_service(WORKSPACE, f"{WORKSPACE}/journal.json")
-
-        de_module = SimpleNamespace(db_uu=SimpleNamespace(Design=type("Design", (), {})))
-        with (
-            mock.patch.object(
-                fixture_module,
-                "import_module",
-                side_effect=lambda name: de_module if name == "keysight.ads.de" else object(),
-            ),
-            mock.patch.object(fixture_module, "Ads2025DesignAdapter", return_value=object()),
-            mock.patch.object(fixture_module, "AdsSchematicTargetResolver"),
-            mock.patch.object(fixture_module, "Ads2025OrdinaryParameterWriteAdapter"),
-            mock.patch.object(
-                fixture_module,
-                "AtomicParameterWriteReconciliationStore",
-                return_value=SimpleNamespace(cross_process_safe=False),
-            ),
-            self.assertRaisesRegex(M4ParameterFixtureConfigurationError, "cross-process safe"),
-        ):
-            fixture_module.create_m4_parameter_fixture_service(WORKSPACE, JOURNAL)
+    def test_factory_rejects_unsafe_workspace_paths(self) -> None:
+        with self.assertRaises(M4ParameterFixtureConfigurationError):
+            fixture_module.create_m4_parameter_fixture_service("relative")
 
 
 if __name__ == "__main__":

@@ -231,30 +231,23 @@ def manual_attach_raw_demo(socket_path: str) -> dict[str, JSONValue]:
 def manual_attach_m4_parameter_fixture(
     socket_path: str,
     workspace_path: str,
-    reconciliation_state_file: str,
 ) -> dict[str, JSONValue]:
     """Attach the fixed typed SDK endpoint for the single disposable M4 fixture."""
 
     return _manual_attach(
         socket_path,
         attach_mode=_M4_PARAMETER_ATTACH_MODE,
-        parameter_service_factory=lambda: create_m4_parameter_fixture_service(
-            workspace_path,
-            reconciliation_state_file,
-        ),
+        parameter_service_factory=lambda: create_m4_parameter_fixture_service(workspace_path),
     )
 
 
-def manual_attach_m4_myworkspace_src3_vac(
-    socket_path: str,
-    reconciliation_state_file: str,
-) -> dict[str, JSONValue]:
+def manual_attach_m4_myworkspace_src3_vac(socket_path: str) -> dict[str, JSONValue]:
     """Attach the typed endpoint for the user-approved MyWorkspace SRC3.Vac target."""
 
     return _manual_attach(
         socket_path,
         attach_mode=_M4_MYWORKSPACE_ATTACH_MODE,
-        parameter_service_factory=lambda: create_m4_myworkspace_src3_vac_service(reconciliation_state_file),
+        parameter_service_factory=create_m4_myworkspace_src3_vac_service,
     )
 
 

@@ -1,19 +1,23 @@
 # ads-bridge-lite
 
-`ads-bridge-lite` 是一个类型化 Python SDK，让本地 Python 程序或 AI Agent 通过 SSH 调用已经运行的
-Keysight ADS GUI。Bridge 在 ADS GUI 线程中执行固定、结构化操作，并返回明确的结果、错误与恢复语义。
+`ads-bridge-lite` 是让本地 Python 程序或 AI Agent 通过 SSH 调用已经运行的 Keysight ADS GUI 的薄桥。
+Bridge 在 ADS GUI 线程中执行固定操作，返回明确的读取结果或写入结果。
 
-项目默认不开放任意代码执行；设计写入必须使用服务端白名单目标、preview、CAS、save/re-read 和
-fail-closed 错误边界。
+主 workflow：
+
+```text
+connect → inspect schematic → read/change parameter → save → re-read
+```
+
+写入就是读当前值、写入新值、保存、再读一遍；回读与目标值不一致则失败。失败不得报成功，也不得换 request ID 自动重试。
 
 ## 从这里开始
 
-- [PLAN.md](PLAN.md)：当前阶段、任务状态、checkbox、依赖和阶段门的唯一事实源。
-- [规划文档索引](docs/plan/README.md)：分域规格、决策、风险与历史归档入口。
-- [M4 typed SDK live runbook](docs/m4-typed-sdk-live-runbook.zh-CN.md)：当前 ADS 手工 attach 与 live 操作。
+- [PLAN.md](PLAN.md)：当前阶段、任务状态和停机条件。
+- [M4 typed SDK live runbook](docs/m4-typed-sdk-live-runbook.zh-CN.md)：需要真实 ADS 操作时使用。
 - [新电脑与服务器迁移](docs/new-pc-and-server-migration.zh-CN.md)：环境安装、迁移和真实 ADS 验证。
 
-README 不维护第二份项目状态或验收记录。接管任务时先读 `PLAN.md` 的“当前交付”，再读其中链接的一个当前规格。
+接管任务时先读 `PLAN.md` 的当前交付。不要把历史规格或能力对照表当成当前 backlog。
 
 ## 安装
 
@@ -29,21 +33,11 @@ python -m pip install .
 python -m pip install -e ".[dev]"
 ```
 
-正式交付前可运行完整门禁：
-
-```powershell
-python -m unittest discover -s tests/unit
-mypy
-ruff check src tests/unit tools
-ruff format --check src tests/unit tools
-python tools/verify_distribution.py
-```
-
 开发过程中只检查本次修改文件和相关测试；完整门禁的执行节奏见 [AGENTS.md](AGENTS.md)。
 
 ## Python SDK
 
-稳定消费者入口是 `ads_bridge.sdk.AdsSdk`。Windows 调用远端 ADS 时，先通过项目的 profile/lifecycle 建立
+稳定消费者入口是 `ads_bridge.sdk.AdsSdk`。Windows 调用远端 ADS 时，先通过项目的 profile 建立
 loopback SSH forwarding，再连接明确的本地端口：
 
 ```python
@@ -78,25 +72,19 @@ if result.value is None:
     raise RuntimeError(result.result.error)
 ```
 
-受限参数写遵循 `inspect → preview → apply`。constraint 名称和 exact target 由 ADS 端固定，调用方不能构造或替换
-服务端 policy：
+参数读写使用 `inspect` 和 `set`。constraint 名称由 ADS 端固定；`set` 会写入、保存并回读：
 
 ```python
 state_call = sdk.parameters.inspect("<server-owned-constraint>")
 if state_call.value is None:
     raise RuntimeError(state_call.execution.error)
 
-preview_call = sdk.parameters.preview(state_call.value, "<proposed-value>")
-if preview_call.value is None:
-    raise RuntimeError(preview_call.execution.error)
-
-apply_call = sdk.parameters.apply(preview_call.value)
-if not apply_call.ok:
-    raise RuntimeError(apply_call.execution.error)
+set_call = sdk.parameters.set("<server-owned-constraint>", "<proposed-value>")
+if not set_call.ok:
+    raise RuntimeError(set_call.execution.error)
 ```
 
-preview 本身不授权写入；apply 会重新读取 ADS 状态并验证 target、fingerprint、preview 和 policy。timeout 或
-`completion_unknown` 不表示 ADS 已取消操作，不得换 request ID 自动重试。
+可选的 `preview` 只显示当前值和拟议值，不授权写入。timeout 或完成未知不表示 ADS 已取消操作，不得换 request ID 自动重试。
 
 ## 连接模型
 
@@ -139,20 +127,17 @@ ads-bridge lifecycle --help
 ads-bridge raw --help
 ```
 
-`raw` 是显式 opt-in 的单用户开发能力，不是 typed SDK 的实现路径或安全边界。
+`raw` 是显式 opt-in 的单用户开发能力，不是 typed SDK 的实现路径。
 
-## 安全边界
+## 使用边界
 
 - local socket、runtime、state 和部署目录必须归 ADS 用户所有，并拒绝不安全权限与链接。
 - 远程访问只经过 SSH loopback forwarding；Bridge 不监听远端 TCP 或 HTTP 端口。
-- ADS host 调用串行进入既有 Qt GUI thread，不建立第二条后台执行线程。
+- ADS host 调用串行进入既有 Qt GUI thread。
 - 默认 registry 不包含 raw Python/AEL；高风险能力必须使用独立 bootstrap 明确启用。
-- 写操作必须绑定 exact workspace/library/cell/view/instance/parameter，并在 fresh snapshot 上重新验证。
-- stale、save failure、timeout 和未知完成状态不得误报成功；需要 reconciliation 时禁止自动重放。
-- agent 不得自行创建或替换用户 workspace；live target 和恢复方式必须由用户明确授权。
-
-完整协议与安全语义见 [M0 协议与安全规格](docs/m0-protocol-and-safety.zh-CN.md)、
-[M4 安全写规格](docs/plan/m4-loader-and-safe-write.md)和[决策与风险](docs/plan/decisions-and-risks.md)。
+- 写操作只针对服务端白名单的 exact workspace/library/cell/view/instance/parameter。
+- 非法目标/值、save 失败、timeout 和未知完成状态不得误报成功。
+- agent 不得自行创建或替换用户 workspace；live target 必须由用户明确授权。
 
 ## 进一步文档
 

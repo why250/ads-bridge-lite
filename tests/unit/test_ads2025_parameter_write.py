@@ -179,25 +179,21 @@ class Ads2025OrdinaryParameterWriteAdapterTests(unittest.TestCase):
         adapter, resolver = _adapter(design, reopened)
 
         fresh = adapter.read_fresh_snapshot(TARGET)
-        opened = adapter.open_transaction(VIEW)
-        mutated = adapter.mutate_parameter(TARGET, _value(ParameterValueKind.DECIMAL, "2", "V"))
-        updated = adapter.apply_parameter_update(VIEW)
-        committed = adapter.commit_transaction(VIEW)
-        saved = adapter.save_design(VIEW)
+        adapter.open_transaction(VIEW)
+        adapter.mutate_parameter(TARGET, _value(ParameterValueKind.DECIMAL, "2", "V"))
+        adapter.apply_parameter_update(VIEW)
+        adapter.commit_transaction(VIEW)
+        adapter.save_design(VIEW)
         reread = adapter.read_back_independently(TARGET)
 
-        self.assertEqual(fresh.snapshot.parameters[0].value, "1 V")
+        self.assertEqual(fresh.parameters[0].value, "1 V")
         self.assertEqual(design.parameter.assignments, ["2 V"])
         self.assertEqual(_Transaction.calls, [(design, "Edit")])
         self.assertEqual(_Transaction.instances[0].commit_calls, 1)
         self.assertEqual(_Transaction.instances[0].rollback_calls, 0)
         self.assertEqual(design.save_calls, 1)
         self.assertEqual(resolver.calls, [VIEW, VIEW])
-        self.assertEqual(reread.snapshot.parameters[0].value, "2 V")
-        self.assertEqual(len({opened.evidence_sha256, mutated.evidence_sha256, updated.evidence_sha256}), 3)
-        self.assertIsNotNone(committed.evidence_sha256)
-        self.assertIsNotNone(saved.result_identity_sha256)
-        self.assertNotEqual(fresh.result_identity_sha256, reread.result_identity_sha256)
+        self.assertEqual(reread.parameters[0].value, "2 V")
 
     def test_all_scalar_kinds_use_only_server_owned_serialization(self) -> None:
         cases = (
@@ -370,8 +366,8 @@ class Ads2025OrdinaryParameterWriteAdapterTests(unittest.TestCase):
         second = adapter.read_fresh_snapshot(TARGET)
         adapter.open_transaction(VIEW)
 
-        self.assertEqual(first.snapshot.parameters[0].value, "1 V")
-        self.assertEqual(second.snapshot.parameters[0].value, "2 V")
+        self.assertEqual(first.parameters[0].value, "1 V")
+        self.assertEqual(second.parameters[0].value, "2 V")
         self.assertEqual(resolver.calls, [VIEW, VIEW])
         self.assertEqual(_Transaction.calls, [(current, "Edit")])
 

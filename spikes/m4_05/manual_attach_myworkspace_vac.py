@@ -12,9 +12,6 @@ RELEASE_ROOT = Path(
 )
 EXPECTED_BUNDLE_SHA256 = "c753e7654b9047c086c1a429315e96d05bf051c7779f6363dd68727427051d6d"
 SOCKET_PATH = "/home/userone/.local/share/ads-bridge/manual/socket/endpoint.sock"
-RECONCILIATION_STATE_FILE = (
-    "/home/userone/.local/share/ads-bridge/manual/state/myworkspace-src3-vac-reconciliation.json"
-)
 
 sys.dont_write_bytecode = True
 release_text = str(RELEASE_ROOT)
@@ -29,6 +26,6 @@ loaded_package = Path(_ads_bridge.__file__).resolve()
 if loaded_package != expected_package:
     raise RuntimeError("ADS Bridge MyWorkspace attach refused a different loaded release; restart ADS before attaching")
 
-result = manual_attach_m4_myworkspace_src3_vac(SOCKET_PATH, RECONCILIATION_STATE_FILE)
+result = manual_attach_m4_myworkspace_src3_vac(SOCKET_PATH)
 result["bundle_sha256"] = EXPECTED_BUNDLE_SHA256
 print("ADS_BRIDGE_M4_MYWORKSPACE_ATTACH_RESULT=" + json.dumps(result, separators=(",", ":"), sort_keys=True))
