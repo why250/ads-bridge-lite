@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ads-bridge-lite"
 version = "0.1.0.dev0"
-description = "A safety-bounded bridge for observing and automating Keysight ADS."
+description = "A thin bridge for executing Python in a running Keysight ADS GUI runtime."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []

@@ -9,28 +9,35 @@
 
 ads-bridge-lite 是让 Agent 使用 ADS 的薄桥接层，不是 ADS 远程控制基础设施平台。
 
-让本地 Python 程序或 AI Agent 通过 SSH 调用已经运行的 ADS GUI。当前只做两件事：
+让本地 Python 程序或 AI Agent 通过 SSH，把 Python source 送入已经运行的 ADS GUI 进程，
+在 ADS Python runtime / GUI context 中执行并返回结构化结果。
 
-1. 一个真实可用的参数读写 SDK。
-2. 用同一个 SDK 跑通一次最小真实仿真并读取结果。
-
-主 workflow：
+核心能力只有一条：
 
 ```text
-connect → inspect schematic → read/change parameter → save → simulate → read result
+local Python / AI Agent
+→ SSH forwarding
+→ running ADS GUI process
+→ Python compile/exec on GUI thread
+→ keysight.ads.*
+→ bridge_result
+→ local Python
 ```
+
+M4 参数读写和 M5 真实仿真是 READ、WRITE、SAVE、SIMULATE、DATA READ 的 vertical proofs，
+不是继续扩展 typed RPC、sweep 或 optimization 的产品路线。
 
 ## 当前状态
 
 | 项目 | 状态 |
 | --- | --- |
-| 当前阶段 | M5 最小真实仿真已完成并冻结 |
-| 已经可用 | 连接 ADS、读取 workspace/原理图、读写并保存参数、运行固定仿真并读取一个结果 |
+| 当前阶段 | Core Bridge 已收敛；`AdsSdk.execute_python()` 复用既有 `script.execute` |
+| 已经可用 | 本地发送 Python source，在 ADS GUI thread 访问 `keysight.ads.*`，返回 `bridge_result` 或结构化错误 |
 | M4 真实验证 | 已用当前 bundle 在 `MyWorkspace_wrk` 完成 `SRC3.Vac: 1 mV → 2 mV → 1 mV` |
 | M5 真实验证 | `BJT_IV_Gm_PowerCalcs` 仿真成功；在 `IBB=20 µA, VCE=0 V` 读得 `IC.i=-6.263984142660266e-05 A` |
 | 重启验证 | ADS 重启后仍读取到 `SRC3.Vac = 1 mV` |
-| 当前任务 | 无；M5 Definition of Done 已满足 |
-| 下一阶段 | 未安排；没有新需求时不开始 M5A、sweep 或 optimization |
+| 当前任务 | 无；Core Bridge 收敛完成 |
+| 下一阶段 | 未安排；Bridge 停止增长，除非出现新的明确核心执行问题 |
 
 用户的 workspace 和原理图没有遗留修改。
 
@@ -42,6 +49,23 @@ connect → inspect schematic → read/change parameter → save → simulate �
 - [x] 提供 workspace、library 和 schematic 的结构化读取。
 - [x] 完成参数写入、保存、恢复和 ADS 重启后的真实验证。
 - [x] 从 Python 触发一次真实 ADS 仿真，并从新生成的 dataset 读取明确结果。
+- [x] 稳定公开 `AdsSdk.execute_python()`，复用同一 `script.execute` executor。
+- [x] 每次请求使用独立 Python namespace，并通过 `bridge_result` 返回有界 JSON 值。
+- [x] Python exception 返回 type、message、traceback；不增加 persistent session 或 observability framework。
+
+## Core Bridge 冻结交付
+
+- [x] local Python source → SSH → ADS GUI runtime → `keysight.ads.*` → `bridge_result` → local Python。
+- [x] 不建立 function registry、reflection RPC、ADS API whitelist 或第二套 executor。
+- [x] 不自动序列化 Workspace、Design、Qt、Dataset、Instance 等 ADS 对象。
+- [x] M4/M5 typed API 保留为 convenience 和 vertical proof，不作为未来扩展方向。
+
+完成标准：
+
+- `sdk.execute_python(source)` 直接复用现有 `script.execute` transport 和 ADS-side handler。
+- Python 临时 namespace 不跨请求持久；ADS application/design state 可以持久。
+- runtime error 的 type、message、traceback 可在本地结构化读取。
+- 相关单元测试、Ruff 和严格 mypy 通过后立即停止。
 
 ## M4 冻结交付
 
@@ -69,11 +93,12 @@ connect → inspect schematic → read/change parameter → save → simulate �
   `IC.i=-6.263984142660266e-05 A`。
 - [x] 真实 ADS smoke、相关单元测试、Ruff 和严格 mypy 均通过。
 
-当前没有下一阶段。除非出现新的明确需求，不开始 M5A、sweep 或 optimization。
+当前没有下一阶段。除非出现新的明确核心执行问题，不开始 M5A、sweep 或 optimization。
 
 ## 暂不做
 
 - 通用 schematic/layout 编辑器。
+- 为每个 ADS Python API 创建 typed RPC。
 - sweep、corner、optimization 等高级仿真。
 - 多用户、并发、CAS、fingerprint、reconciliation、通用 policy 引擎。
 - 多用户服务、任务集群和复杂调度。

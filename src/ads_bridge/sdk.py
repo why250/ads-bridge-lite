@@ -1,4 +1,4 @@
-"""Small typed Python SDK facade for read and one parameter-write slice."""
+"""Public Python SDK for core ADS execution and the frozen typed proofs."""
 
 from __future__ import annotations
 
@@ -66,6 +66,15 @@ class SdkOperationCaller(Protocol):
         request_id: str | None = None,
     ) -> ExecutionResult:
         """Call one operation registered for the typed SDK slice."""
+
+    def execute_python(
+        self,
+        source: str,
+        *,
+        deadline_ms: int | None = None,
+        request_id: str | None = None,
+    ) -> ExecutionResult:
+        """Execute Python through the existing script execution operation."""
 
 
 @dataclass(frozen=True)
@@ -401,13 +410,18 @@ class AdsParameterClient:
 
 
 class AdsSdk:
-    """Single typed entry point for existing read APIs and parameter operations."""
+    """Single public entry point for ADS Python execution and typed conveniences."""
 
     def __init__(self, caller: SdkOperationCaller) -> None:
         """Compose typed facades without opening a socket or starting a process."""
 
-        if not callable(getattr(caller, "call", None)) or not callable(getattr(caller, "call_sdk_operation", None)):
+        if (
+            not callable(getattr(caller, "call", None))
+            or not callable(getattr(caller, "call_sdk_operation", None))
+            or not callable(getattr(caller, "execute_python", None))
+        ):
             raise TypeError("AdsSdk caller does not implement the strict SDK transport")
+        self._caller = caller
         self._read = AdsReadClient(caller)
         self._parameters = AdsParameterClient(caller)
         self._simulation = AdsSimulationClient(caller)
@@ -423,6 +437,25 @@ class AdsSdk:
         """Create an SDK for an already-verified loopback SSH forwarding."""
 
         return cls(ForwardedAdsClient(local_port, timeout_seconds=timeout_seconds))
+
+    def execute_python(
+        self,
+        source: str,
+        *,
+        deadline_ms: int | None = None,
+        request_id: str | None = None,
+    ) -> ExecutionResult:
+        """Execute self-contained Python in the running ADS GUI runtime.
+
+        Each call receives a fresh namespace and must assign ``bridge_result``
+        to a value supported by the bounded JSON model.
+        """
+
+        return self._caller.execute_python(
+            source,
+            deadline_ms=deadline_ms,
+            request_id=request_id,
+        )
 
     @property
     def read(self) -> AdsReadClient:

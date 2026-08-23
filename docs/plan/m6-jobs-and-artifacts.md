@@ -1,5 +1,8 @@
 # M6：jobs、artifacts、恢复与 fleet
 
+> **HISTORICAL / SUPERSEDED:** job framework、artifact manifest、recovery、fleet 和 scheduler 是旧平台路线，
+> 不属于当前 core Bridge，也不是待实现 backlog。
+
 > 本文件定义范围和验收，不维护 checkbox。权威状态在 [`PLAN.md`](../../PLAN.md)。前置为 M5A/G5A 全部通过。
 
 ## 目标与不变量

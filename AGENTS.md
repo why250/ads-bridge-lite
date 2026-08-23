@@ -11,17 +11,23 @@ If a piece of code does not clearly help
 ads-bridge-lite is a small automation bridge for a single user controlling a
 single running ADS GUI, locally or through SSH.
 
-The primary workflow is:
+The core product is remote execution inside the running ADS Python runtime:
 
-connect
-→ inspect schematic
-→ read/change parameter
-→ save
-→ run simulation
-→ read result
+local Python / AI Agent
+→ SSH forwarding
+→ running ADS GUI
+→ Python execution on the GUI thread
+→ `keysight.ads.*`
+→ structured result
 
-Optimize for this workflow, not for a hypothetical general-purpose remote
-execution platform.
+Local Python should orchestrate high-level work by sending self-contained code
+through `AdsSdk.execute_python()`. M4 parameter access and M5 simulation are
+proven workflows and optional conveniences, not the center of the product.
+
+Do not wrap each ADS Python API in a new Bridge operation. Prefer local Python
+orchestration plus `execute_python()`. Add a typed convenience API only after at
+least two real recurring use cases demonstrate clear value. High-level ADS
+workflows belong outside the Bridge by default.
 
 Current delivery, checkbox, and stop condition live only in `PLAN.md`.
 Do not treat `docs/plan/reference-parity.md`, M4A–M8 specs, or the archived R0

@@ -1,5 +1,8 @@
 # M0–M3 已完成阶段摘要
 
+> **HISTORICAL EVIDENCE:** 本文保留早期实现证据；其中“三通道”和“生产禁止 raw Python/AEL”等架构表述
+> 已被当前 core execution 定位取代，不应用于推导当前产品边界。
+
 > 本文件只保存已完成阶段的证据摘要，不维护任务状态。权威 checkbox 在 [`PLAN.md`](../../PLAN.md)。
 > 逐任务原始记录见[拆分前完整计划快照](archive/full-plan-snapshot-2026-08-09.md)。
 

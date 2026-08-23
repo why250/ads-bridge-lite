@@ -1,5 +1,8 @@
 # M7/M8：独立观察恢复、产品化与发布
 
+> **HISTORICAL / SUPERSEDED:** X11 recovery、通用审计/skills/capability catalog、release lifecycle 等平台路线
+> 不属于当前 core Bridge，也不是待实现 backlog。
+
 > 本文件定义范围和验收，不维护 checkbox。权威状态在 [`PLAN.md`](../../PLAN.md)。M7 前置 M6/G6；M8 前置 M7/G7。
 
 ## M7：X11 观察与模态恢复

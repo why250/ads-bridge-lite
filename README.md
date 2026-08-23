@@ -1,20 +1,27 @@
 # ads-bridge-lite
 
 `ads-bridge-lite` 是让本地 Python 程序或 AI Agent 通过 SSH 调用已经运行的 Keysight ADS GUI 的薄桥。
-Bridge 在 ADS GUI 线程中执行固定操作，返回明确的读取结果或写入结果。
+Bridge 把 Python source 送入 ADS GUI 线程，在当前 ADS Python runtime 中执行，并返回结构化结果。
 
 主 workflow：
 
 ```text
-connect → inspect schematic → read/change parameter → save → simulate → read result
+Local Python / AI Agent
+→ SSH forwarding
+→ running ADS GUI
+→ ADS Python runtime / GUI thread
+→ keysight.ads.*
+→ bridge_result
+→ Local Python / AI Agent
 ```
 
-写入就是读当前值、写入新值、保存、再读一遍；回读与目标值不一致则失败。失败不得报成功，也不得换 request ID 自动重试。
+M4 参数读写和 M5 真实仿真是这条核心执行路径的 vertical proofs，不是继续扩展 typed RPC 的方向。
 
 ## 从这里开始
 
 - [PLAN.md](PLAN.md)：当前阶段、任务状态和停机条件。
-- [M4 typed SDK live runbook](docs/m4-typed-sdk-live-runbook.zh-CN.md)：需要真实 ADS 操作时使用。
+- [Core execution live runbook](docs/r0-live-smoke-runbook.zh-CN.md)：attach `script.execute` 并验证真实 ADS Python runtime。
+- [M4 typed SDK live runbook](docs/m4-typed-sdk-live-runbook.zh-CN.md)：可选的参数写入与固定仿真 proof。
 - [新电脑与服务器迁移](docs/new-pc-and-server-migration.zh-CN.md)：环境安装、迁移和真实 ADS 验证。
 
 接管任务时先读 `PLAN.md` 的当前交付。不要把历史规格或能力对照表当成当前 backlog。
@@ -38,13 +45,39 @@ python -m pip install -e ".[dev]"
 ## Python SDK
 
 稳定消费者入口是 `ads_bridge.sdk.AdsSdk`。Windows 调用远端 ADS 时，先通过项目的 profile 建立
-loopback SSH forwarding，再连接明确的本地端口：
+loopback SSH forwarding，再连接明确的本地端口。ADS 端需 attach 已有的 Python execution endpoint；
+当前服务端函数保留历史名称 `manual_attach_raw_demo()`。
 
 ```python
 from ads_bridge.sdk import AdsSdk
 
 sdk = AdsSdk.forwarded(48766)
 
+execution = sdk.execute_python("""
+from keysight.ads import de
+
+bridge_result = {
+    "is_pde_app": de.is_pde_app(),
+    "workspace_open": de.workspace_is_open(),
+}
+""")
+if not execution.ok:
+    raise RuntimeError(execution.error)
+
+assert execution.data is not None
+print(execution.data["result"])
+```
+
+每次调用使用独立临时 namespace，必须为 `bridge_result` 赋值。结果只支持 `None`、`bool`、`int`、
+有限 `float`、`str`、`list`、字符串键 `dict` 及其组合。Workspace、Design、Qt、Dataset、Instance 等
+ADS 对象应在 ADS 内转换成这些简单值。执行异常通过 `ExecutionResult.error` 返回 exception type、message
+和有界 traceback；Bridge 不维护 persistent Python session。
+
+### 可选的 proven workflows
+
+已有的 typed read API 是可选 convenience。例如读取当前 session：
+
+```python
 session = sdk.read.inspect_session()
 if session.value is None:
     raise RuntimeError(session.result.error)
@@ -105,16 +138,17 @@ print(call.value.value_amperes)
 调用路径固定为：
 
 ```text
-Python / AI Agent → typed SDK → loopback SSH forwarding → owner-only local socket → ADS GUI thread
+Python / AI Agent → AdsSdk.execute_python → loopback SSH forwarding → owner-only local socket → ADS GUI thread
 ```
 
 - ADS 已经由用户正常启动；Bridge 不负责启动或关闭 ADS GUI。
 - 每个新 ADS 进程由用户在 Interactive Python Console 执行一次固定 bootstrap。
-- bootstrap 只注册当前目标明确允许的 operation；typed write 和 simulation 使用固定的服务端 target。
+- Python execution endpoint 注册现有 `script.execute`；typed write 和 simulation endpoint 仍使用固定服务端 target。
 - `AdsSdk.local()` 只用于与 ADS 位于同一 POSIX 主机的 owner-only Unix socket。
 - `AdsSdk.forwarded()` 只连接已经验证的本地 loopback forwarding，不自行建立 SSH 会话。
 
-具体 bootstrap 路径和当次允许的 operation 以 [M4 live runbook](docs/m4-typed-sdk-live-runbook.zh-CN.md) 为准。
+Core endpoint 的 bootstrap 和 smoke 见 [core execution live runbook](docs/r0-live-smoke-runbook.zh-CN.md)。
+M4/M5 typed proof 使用独立 bootstrap；它不是 core execution endpoint。
 
 ## Profile 配置
 
@@ -141,15 +175,16 @@ ads-bridge lifecycle --help
 ads-bridge raw --help
 ```
 
-`raw` 是显式 opt-in 的单用户开发能力，不是 typed SDK 的实现路径。
+`raw` CLI 是核心 `script.execute` operation 的命令行入口；Python 调用方优先使用 `AdsSdk.execute_python()`。
 
 ## 使用边界
 
 - local socket、runtime、state 和部署目录必须归 ADS 用户所有，并拒绝不安全权限与链接。
 - 远程访问只经过 SSH loopback forwarding；Bridge 不监听远端 TCP 或 HTTP 端口。
 - ADS host 调用串行进入既有 Qt GUI thread。
-- 默认 registry 不包含 raw Python/AEL；高风险能力必须使用独立 bootstrap 明确启用。
-- 写操作只针对服务端白名单的 exact workspace/library/cell/view/instance/parameter。
+- Python execution 不是安全沙箱，只应在单用户控制的明确 bootstrap 下启用。
+- `execute_python()` 中的 ADS 状态修改由调用方代码直接表达，只能操作用户明确授权的当前 workspace/design。
+- typed parameter convenience 仍只允许服务端固定的 exact workspace/library/cell/view/instance/parameter。
 - 非法目标/值、save 失败、timeout 和未知完成状态不得误报成功。
 - agent 不得自行创建或替换用户 workspace；live target 必须由用户明确授权。
 

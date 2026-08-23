@@ -1,7 +1,10 @@
 # R0 raw script live smoke 操作手册
 
-本文给维护者一条最短、可重复的 ADS 2025 live 验证路径。`script.execute` 能在 ADS GUI 进程中执行任意
-Python/AEL，**不是安全沙箱**；只应在单用户、受控开发环境中显式启用。
+> `R0 raw` 是历史名称。本文的 recorded bootstrap 仍用于复现 `script.execute`；当前 Python SDK 入口是
+> `AdsSdk.execute_python()`。
+
+本文给维护者一条最短、可重复的 ADS 2025 live 验证路径。`script.execute` 能在 ADS GUI 进程中执行调用方
+Python/AEL，**不是安全沙箱**；只应在单用户、受控环境中显式启用。
 
 ## 已验证基线
 

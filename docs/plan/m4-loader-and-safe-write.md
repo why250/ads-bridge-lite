@@ -1,5 +1,9 @@
 # M4：正式手工 attach 与第一个安全写闭环
 
+> **HISTORICAL / PARTIALLY SUPERSEDED:** M4 参数写入保留为已验证 proof/convenience；本文的 typed-only 产品路线、
+> raw execution 禁令和后续 M8 loader 路线已被当前 core `AdsSdk.execute_python()` 定位取代。当前边界只看
+> [`PLAN.md`](../../PLAN.md)。
+
 > 本文件定义范围和验收，不维护任务状态。当前任务、checkbox 和认领只看 [`PLAN.md`](../../PLAN.md)。
 
 ## 目标与前置

@@ -1,5 +1,9 @@
 # M5/M5A：仿真、simulation plan 与数据
 
+> **HISTORICAL / PARTIALLY SUPERSEDED:** 固定 M5 design→netlist→simulation→dataset 闭环保留为已验证 proof/convenience。
+> 本文的独立 headless job、M5A plan/sweep/optimization、manifest/digest/provenance 产品路线不是当前 backlog；
+> 通用仿真编排默认通过 `AdsSdk.execute_python()` 表达。
+
 > 本文件只定义范围和验收，不维护 checkbox、认领或动态依赖。权威任务状态与依赖只看 [`PLAN.md`](../../PLAN.md)。
 
 ## 总体模型

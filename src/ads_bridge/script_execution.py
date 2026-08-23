@@ -1,4 +1,4 @@
-"""Development-only Python and AEL execution for the R0 raw bridge."""
+"""Python execution in the running ADS GUI runtime, plus the existing AEL adapter."""
 
 from __future__ import annotations
 
@@ -369,7 +369,7 @@ def _execute_ael(
 
 
 def create_script_handler(*, ael_module_loader: AELModuleLoader | None = None) -> OperationHandler:
-    """Create the explicit R0 handler for Python and documented AEL source execution.
+    """Create the core Python handler and the existing AEL source adapter.
 
     Python receives a fresh namespace with normal builtins and must assign
     ``bridge_result``. AEL is syntax-checked and executed in the documented
@@ -422,7 +422,7 @@ def create_script_handler(*, ael_module_loader: AELModuleLoader | None = None) -
 
 
 def create_python_script_handler() -> OperationHandler:
-    """Return the R0 handler under the D0 factory name for compatibility."""
+    """Return the script handler under its historical factory name."""
 
     return create_script_handler()
 

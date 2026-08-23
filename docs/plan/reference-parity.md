@@ -1,5 +1,8 @@
 # 与 `virtuoso-bridge-lite` 的最终能力对照
 
+> **HISTORICAL / SUPERSEDED:** 本文的“最终路线”已被 core execution 产品定位取代；参考项目不是 parity target，
+> 表中的未实现能力不是 backlog。
+
 > 本文件是能力范围说明，不是任务状态源，也不是当前 backlog。
 > 任务状态、依赖和阶段门只看根目录 [`PLAN.md`](../../PLAN.md)。
 > 不要把 M4A/M4B/M6/M7/M8 当作现在要做的事。

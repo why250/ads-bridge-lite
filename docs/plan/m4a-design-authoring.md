@@ -1,5 +1,8 @@
 # M4A：ADS logical design authoring
 
+> **HISTORICAL / SUPERSEDED:** 这是把 ADS authoring 扩展为 typed operation 平台的旧提案，不是当前 roadmap。
+> 高层 authoring 默认由本地 Python 通过 `AdsSdk.execute_python()` 编排；不要按本文恢复 backlog。
+
 > 本文件只定义范围和验收，不维护 checkbox、认领或动态依赖。权威任务状态与依赖只看 [`PLAN.md`](../../PLAN.md)。
 
 ## 目标与原则

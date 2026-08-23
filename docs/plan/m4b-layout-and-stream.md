@@ -1,5 +1,8 @@
 # M4B：ADS layout authoring 与 stream interchange
 
+> **HISTORICAL / SUPERSEDED:** 这是 layout/stream typed 平台的旧提案，不是当前 roadmap。
+> 当前 Bridge 不为这些高层工作流新增 operation；不要按本文恢复 backlog。
+
 > 本文件只定义范围和验收，不维护 checkbox、认领或动态依赖。权威任务状态与依赖只看 [`PLAN.md`](../../PLAN.md)。
 
 ## 目标与边界

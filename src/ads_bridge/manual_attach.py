@@ -232,10 +232,10 @@ def manual_attach_readonly(socket_path: str) -> dict[str, JSONValue]:
 
 
 def manual_attach_raw_demo(socket_path: str) -> dict[str, JSONValue]:
-    """Explicitly attach the development-only D0 endpoint with arbitrary Python execution.
+    """Attach the core Python execution endpoint under its historical public name.
 
-    This opt-in mode keeps the five read handlers and adds ``script.execute``. It is
-    intended only for a single-user controlled demo and is not a security sandbox.
+    This mode keeps the five read handlers and adds ``script.execute``. It is a
+    single-user controlled execution boundary, not a security sandbox.
     """
 
     return _manual_attach(socket_path, attach_mode=_RAW_DEMO_ATTACH_MODE)

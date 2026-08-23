@@ -105,7 +105,7 @@ def _apply_result(*, succeeded: bool = True) -> dict[str, JSONValue]:
 def _request(operation: str) -> RequestEnvelope:
     if operation == PARAMETER_WRITE_OPERATION:
         risk = RiskLevel.WRITE
-    elif operation == M5_SIMULATION_OPERATION:
+    elif operation in {M5_SIMULATION_OPERATION, "script.execute"}:
         risk = RiskLevel.RUN
     else:
         risk = RiskLevel.READ
@@ -121,6 +121,7 @@ class _Caller:
     def __init__(self, responses: Mapping[str, ExecutionResult]) -> None:
         self.responses = dict(responses)
         self.calls: list[tuple[str, Mapping[str, JSONValue] | None]] = []
+        self.python_calls: list[tuple[str, int | None, str | None]] = []
 
     def call(
         self,
@@ -143,10 +144,21 @@ class _Caller:
         self.calls.append((operation, payload))
         return self.responses[operation]
 
+    def execute_python(
+        self,
+        source: str,
+        *,
+        deadline_ms: int | None = None,
+        request_id: str | None = None,
+    ) -> ExecutionResult:
+        self.python_calls.append((source, deadline_ms, request_id))
+        return self.responses["script.execute"]
+
 
 if TYPE_CHECKING:
 
     def _typing_contract(sdk: AdsSdk) -> None:
+        assert_type(sdk.execute_python("bridge_result = None"), ExecutionResult)
         assert_type(sdk.parameters.inspect(CONSTRAINT.name), ParameterCallResult[ParameterStateView])
         assert_type(sdk.parameters.set(CONSTRAINT.name, "2 V"), ParameterCallResult[ParameterApplyResult])
         assert_type(sdk.simulation.run(), SimulationCallResult)
@@ -174,6 +186,16 @@ class AdsSdkTests(unittest.TestCase):
                 "WriteOutcome",
             ],
         )
+
+    def test_execute_python_delegates_to_the_existing_script_transport(self) -> None:
+        source = "from keysight.ads import de\nbridge_result = {'ready': de.is_pde_app()}"
+        response = _success("script.execute", {"result": {"ready": True}})
+        caller = _Caller({"script.execute": response})
+
+        result = AdsSdk(caller).execute_python(source, deadline_ms=12_000, request_id=REQUEST_ID)
+
+        self.assertIs(result, response)
+        self.assertEqual(caller.python_calls, [(source, 12_000, REQUEST_ID)])
 
     def test_inspect_preview_set_send_constraint_and_proposed_value(self) -> None:
         from ads_bridge.change_preview import ChangePreviewService

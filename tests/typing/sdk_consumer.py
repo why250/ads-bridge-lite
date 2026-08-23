@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import assert_type
 
+from ads_bridge.results import ExecutionResult
 from ads_bridge.sdk import (
     AdsSdk,
     ChangePreview,
@@ -33,3 +34,11 @@ def inspect_preview_set(
     written = sdk.parameters.set("fixture.src1.vdc", "2 V")
     assert_type(written, ParameterCallResult[ParameterApplyResult])
     return state, preview, written.value
+
+
+def execute_ads_python(sdk: AdsSdk) -> ExecutionResult:
+    """Exercise the core source-execution typing contract."""
+
+    result = sdk.execute_python("bridge_result = {'ok': True}")
+    assert_type(result, ExecutionResult)
+    return result

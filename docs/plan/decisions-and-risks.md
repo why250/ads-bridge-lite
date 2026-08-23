@@ -1,5 +1,9 @@
 # 架构决策、知识来源与风险
 
+> **HISTORICAL / SUPERSEDED:** 本文记录 typed-only 三通道架构时期的决策快照。尤其 D-001、D-006、D-016
+> 及 M4A–M8 路线不再描述当前产品；当前 core 是在运行中的 ADS Python runtime 执行调用方 Python。
+> 当前规则只看 [`PLAN.md`](../../PLAN.md) 和 [`AGENTS.md`](../../AGENTS.md)。
+
 > 本文件保存架构状态，不保存任务 checkbox、当前任务或活跃认领。任务状态只看 [`PLAN.md`](../../PLAN.md)。
 
 ## 决策记录

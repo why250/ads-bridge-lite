@@ -1,7 +1,9 @@
 # R0 raw script 执行契约
 
-本文固定 R0 开发模式下 `script.execute` 的已验证语义。该能力可在 ADS GUI 进程中执行调用方提供的任意
-Python 或 AEL，**不是安全沙箱**，也不是默认只读 endpoint 的一部分。
+> `R0 raw` 是历史名称。本文记录的 Python `script.execute` 语义现在是 core execution contract；
+> AEL 仍是兼容 adapter，不是产品扩展方向。
+
+该能力可在 ADS GUI 进程中执行调用方提供的 Python 或 AEL，**不是安全沙箱**，也不是默认只读 endpoint 的一部分。
 
 ## 请求
 
