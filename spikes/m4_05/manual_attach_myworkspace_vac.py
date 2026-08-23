@@ -8,9 +8,9 @@ from pathlib import Path
 
 RELEASE_ROOT = Path(
     "/home/userone/.local/share/ads-bridge/profiles/ic_server-4cfede62b1e8/clients/"
-    "m4-typed-sdk/releases/sha256-c753e7654b9047c086c1a429"
+    "m4-typed-sdk/releases/sha256-79bba850b387a820fa9b06d5"
 )
-EXPECTED_BUNDLE_SHA256 = "c753e7654b9047c086c1a429315e96d05bf051c7779f6363dd68727427051d6d"
+EXPECTED_BUNDLE_SHA256 = "79bba850b387a820fa9b06d57ff71498d02deadc7a4e60685e8b7a5221094224"
 SOCKET_PATH = "/home/userone/.local/share/ads-bridge/manual/socket/endpoint.sock"
 
 sys.dont_write_bytecode = True

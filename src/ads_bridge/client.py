@@ -215,14 +215,14 @@ class AdsClient:
         facades can share the strict local transport without exposing a registry.
         """
 
-        from ads_bridge.parameter_handler import TYPED_PARAMETER_OPERATION_REGISTRY
+        from ads_bridge.m4_myworkspace_target import M5_TYPED_SDK_OPERATION_REGISTRY
 
         return self._call(
             operation,
             payload=payload,
             deadline_ms=deadline_ms,
             request_id=request_id,
-            registry=TYPED_PARAMETER_OPERATION_REGISTRY,
+            registry=M5_TYPED_SDK_OPERATION_REGISTRY,
         )
 
     def execute_python_raw_demo(
@@ -373,14 +373,14 @@ class ForwardedAdsClient:
     ) -> ExecutionResult:
         """Transport one operation for the typed SDK facade over forwarding."""
 
-        from ads_bridge.parameter_handler import TYPED_PARAMETER_OPERATION_REGISTRY
+        from ads_bridge.m4_myworkspace_target import M5_TYPED_SDK_OPERATION_REGISTRY
 
         return self._call(
             operation,
             payload=payload,
             deadline_ms=deadline_ms,
             request_id=request_id,
-            registry=TYPED_PARAMETER_OPERATION_REGISTRY,
+            registry=M5_TYPED_SDK_OPERATION_REGISTRY,
         )
 
     def execute_python_raw_demo(

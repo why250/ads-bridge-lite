@@ -57,6 +57,16 @@ in the current ADS workflow.
 Do not use robust, production ready, reliable, comprehensive, future proof,
 secure, generic, or extensible as task goals. Those words generate complexity.
 
+## Knowledge sources
+
+- For ADS 2025 product knowledge, use the ADS 2025 Help RAG MCP when available.
+- For Virtuoso IC25 product knowledge, use the `virtuoso-ic25` MCP when available.
+- For implementation reference, inspect
+  `D:\Users\Administrator\Documents\GitHub\virtuoso-bridge-lite` read-only and
+  only as needed for the current task.
+- The reference project is not a parity target or backlog source. Current scope
+  and delivery remain controlled by this file and `PLAN.md`.
+
 ## Scope control
 
 Before changing code:
@@ -81,6 +91,15 @@ Do not expand the task because an adjacent improvement appears useful.
   the scope; do not fix unrelated historical files.
 - Do not add tests for hypothetical failure modes.
 - Do not assert digest formats, fingerprint tampering, or workspace hash tables.
+
+## Deployment authorization
+
+- The user has granted ongoing authorization to deploy this repository's
+  bundle and bootstrap files over SSH to
+  `IC_Server:/home/userone/.local/share/ads-bridge/` for development and smoke
+  validation.
+- This standing authorization does not cover another host or remote root, and
+  does not authorize remote deletion; those require separate user approval.
 
 ## Stop rule
 

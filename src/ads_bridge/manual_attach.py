@@ -17,7 +17,12 @@ from ads_bridge._json import JSONValue
 from ads_bridge.addon import QT_BACKEND, addon_status, start_addon
 from ads_bridge.ads2025 import create_ads2025_read_facade
 from ads_bridge.dispatcher import OperationHandler
-from ads_bridge.m4_myworkspace_target import create_m4_myworkspace_src3_vac_service
+from ads_bridge.m4_myworkspace_target import (
+    M5_SIMULATION_OPERATION,
+    M5_TYPED_SDK_OPERATION_REGISTRY,
+    create_m4_myworkspace_src3_vac_service,
+    create_m5_myworkspace_simulation_handler,
+)
 from ads_bridge.m4_parameter_fixture import create_m4_parameter_fixture_service
 from ads_bridge.operations import DEFAULT_OPERATION_REGISTRY, RAW_DEMO_OPERATION_REGISTRY, OperationRegistry
 from ads_bridge.parameter_handler import (
@@ -50,6 +55,7 @@ _M4_PARAMETER_OPERATIONS: Final = (
     PARAMETER_PREVIEW_OPERATION,
     PARAMETER_WRITE_OPERATION,
 )
+_M5_MYWORKSPACE_OPERATIONS: Final = (*_M4_PARAMETER_OPERATIONS, M5_SIMULATION_OPERATION)
 _VERSION_PATTERN: Final = re.compile(r"(?:^|[/\\])ADS(?P<version>\d{4})(?:[/\\]|$)")
 
 
@@ -138,12 +144,19 @@ def _new_session(
         handlers["script.execute"] = create_script_handler()
         expected_operations = (*_READ_ONLY_OPERATIONS, "script.execute")
         registry = RAW_DEMO_OPERATION_REGISTRY
-    elif attach_mode in {_M4_PARAMETER_ATTACH_MODE, _M4_MYWORKSPACE_ATTACH_MODE}:
+    elif attach_mode == _M4_PARAMETER_ATTACH_MODE:
         if parameter_service_factory is None:
             raise RuntimeError("M4 parameter attach requires a server-owned service factory")
         handlers.update(create_parameter_handlers(parameter_service_factory()))
         expected_operations = _M4_PARAMETER_OPERATIONS
         registry = TYPED_PARAMETER_OPERATION_REGISTRY
+    elif attach_mode == _M4_MYWORKSPACE_ATTACH_MODE:
+        if parameter_service_factory is None:
+            raise RuntimeError("MyWorkspace attach requires a server-owned service factory")
+        handlers.update(create_parameter_handlers(parameter_service_factory()))
+        handlers[M5_SIMULATION_OPERATION] = create_m5_myworkspace_simulation_handler()
+        expected_operations = _M5_MYWORKSPACE_OPERATIONS
+        registry = M5_TYPED_SDK_OPERATION_REGISTRY
     elif attach_mode == _ATTACH_MODE:
         expected_operations = _READ_ONLY_OPERATIONS
         registry = DEFAULT_OPERATION_REGISTRY

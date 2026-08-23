@@ -260,7 +260,7 @@ def audit(event, arguments):
 before_environment = dict(os.environ)
 before_threads = threading.active_count()
 sys.addaudithook(audit)
-from ads_bridge import load_profile
+from ads_bridge.config import load_profile
 profile = load_profile(config_path=sys.argv[1], environ={})
 print(json.dumps({
     "events": events,

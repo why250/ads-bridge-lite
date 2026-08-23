@@ -13,7 +13,8 @@ SOURCE_ROOT = Path(__file__).resolve().parents[2] / "src"
 if str(SOURCE_ROOT) not in sys.path:
     sys.path.insert(0, str(SOURCE_ROOT))
 
-from ads_bridge import SSHRunner, load_profile  # noqa: E402
+from ads_bridge.config import load_profile  # noqa: E402
+from ads_bridge.ssh import SSHRunner  # noqa: E402
 
 PROFILE_ENVIRONMENT = {
     "ADS_BRIDGE_SSH_TARGET_IC_Server": "IC_Server",

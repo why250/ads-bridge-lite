@@ -16,6 +16,10 @@ import ads_bridge.sdk as sdk_module  # noqa: E402
 from ads_bridge._json import JSONValue  # noqa: E402
 from ads_bridge.catalog import CatalogReference  # noqa: E402
 from ads_bridge.errors import BridgeError, ErrorLayer  # noqa: E402
+from ads_bridge.m4_myworkspace_target import (  # noqa: E402
+    M5_SIMULATION_OPERATION,
+    M5_SIMULATION_RESULT_SCHEMA,
+)
 from ads_bridge.operations import RiskLevel  # noqa: E402
 from ads_bridge.parameter_handler import (  # noqa: E402
     PARAMETER_INSPECT_OPERATION,
@@ -44,6 +48,8 @@ from ads_bridge.sdk import (  # noqa: E402
     ParameterCallResult,
     ParameterStateView,
     SdkResponseError,
+    SimulationCallResult,
+    SimulationResult,
 )
 
 REQUEST_ID = "5e6f063f-626c-4b8b-b8e2-8ec9aec54ef8"
@@ -97,7 +103,12 @@ def _apply_result(*, succeeded: bool = True) -> dict[str, JSONValue]:
 
 
 def _request(operation: str) -> RequestEnvelope:
-    risk = RiskLevel.WRITE if operation == PARAMETER_WRITE_OPERATION else RiskLevel.READ
+    if operation == PARAMETER_WRITE_OPERATION:
+        risk = RiskLevel.WRITE
+    elif operation == M5_SIMULATION_OPERATION:
+        risk = RiskLevel.RUN
+    else:
+        risk = RiskLevel.READ
     return RequestEnvelope(PROTOCOL, REQUEST_ID, operation, risk, 30_000, {}, {})
 
 
@@ -138,6 +149,7 @@ if TYPE_CHECKING:
     def _typing_contract(sdk: AdsSdk) -> None:
         assert_type(sdk.parameters.inspect(CONSTRAINT.name), ParameterCallResult[ParameterStateView])
         assert_type(sdk.parameters.set(CONSTRAINT.name, "2 V"), ParameterCallResult[ParameterApplyResult])
+        assert_type(sdk.simulation.run(), SimulationCallResult)
 
 
 class AdsSdkTests(unittest.TestCase):
@@ -148,6 +160,7 @@ class AdsSdkTests(unittest.TestCase):
             sdk_module.__all__,
             [
                 "AdsParameterClient",
+                "AdsSimulationClient",
                 "AdsSdk",
                 "ChangePreview",
                 "NormalizedParameterValue",
@@ -156,6 +169,8 @@ class AdsSdkTests(unittest.TestCase):
                 "ParameterStateView",
                 "ParameterTarget",
                 "SdkResponseError",
+                "SimulationCallResult",
+                "SimulationResult",
                 "WriteOutcome",
             ],
         )
@@ -233,6 +248,35 @@ class AdsSdkTests(unittest.TestCase):
         )
         with self.assertRaises(SdkResponseError):
             AdsSdk(_Caller({PARAMETER_WRITE_OPERATION: malformed_failure})).parameters.set(CONSTRAINT.name, "2 V")
+
+    def test_fixed_simulation_returns_one_typed_dc_value(self) -> None:
+        data: dict[str, JSONValue] = {
+            "schema": M5_SIMULATION_RESULT_SCHEMA,
+            "operation": M5_SIMULATION_OPERATION,
+            "target": VIEW.to_dict(),
+            "simulation_completed": True,
+            "dataset_name": "m5_minimal.ds",
+            "varblock": "Sweep1.DC1.DC",
+            "ibb_amperes": 20e-6,
+            "vce_volts": 0.0,
+            "variable": "IC.i",
+            "value_amperes": -6.263984142660266e-05,
+        }
+        caller = _Caller({M5_SIMULATION_OPERATION: _success(M5_SIMULATION_OPERATION, data)})
+
+        result = AdsSdk(caller).simulation.run(deadline_ms=30_000)
+
+        self.assertTrue(result.ok)
+        self.assertIsInstance(result.value, SimulationResult)
+        assert result.value is not None
+        self.assertEqual(result.value.target, VIEW)
+        self.assertEqual(result.value.value_amperes, -6.263984142660266e-05)
+        self.assertEqual(caller.calls, [(M5_SIMULATION_OPERATION, {})])
+
+    def test_fixed_simulation_malformed_success_fails_closed(self) -> None:
+        malformed = _success(M5_SIMULATION_OPERATION, {"schema": M5_SIMULATION_RESULT_SCHEMA})
+        with self.assertRaises(SdkResponseError):
+            AdsSdk(_Caller({M5_SIMULATION_OPERATION: malformed})).simulation.run()
 
 
 if __name__ == "__main__":

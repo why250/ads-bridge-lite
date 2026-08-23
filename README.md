@@ -6,7 +6,7 @@ Bridge 在 ADS GUI 线程中执行固定操作，返回明确的读取结果或�
 主 workflow：
 
 ```text
-connect → inspect schematic → read/change parameter → save → re-read
+connect → inspect schematic → read/change parameter → save → simulate → read result
 ```
 
 写入就是读当前值、写入新值、保存、再读一遍；回读与目标值不一致则失败。失败不得报成功，也不得换 request ID 自动重试。
@@ -86,6 +86,20 @@ if not set_call.ok:
 
 可选的 `preview` 只显示当前值和拟议值，不授权写入。timeout 或完成未知不表示 ADS 已取消操作，不得换 request ID 自动重试。
 
+最小真实仿真使用当前 bootstrap 固定的 workspace、design 和 DC 结果点：
+
+```python
+call = sdk.simulation.run(deadline_ms=30_000)
+if call.value is None:
+    raise RuntimeError(call.execution.error)
+
+print(call.value.value_amperes)
+```
+
+当前这不是通用 simulation framework：它只运行已打开的
+`MyLibrary_lib:BJT_IV_Gm_PowerCalcs:schematic`，生成 fresh dataset，并读取一个固定的
+`IC.i` DC 点。ADS 中必须已打开该 design，并已执行 live runbook 指定的 bootstrap。
+
 ## 连接模型
 
 调用路径固定为：
@@ -96,7 +110,7 @@ Python / AI Agent → typed SDK → loopback SSH forwarding → owner-only local
 
 - ADS 已经由用户正常启动；Bridge 不负责启动或关闭 ADS GUI。
 - 每个新 ADS 进程由用户在 Interactive Python Console 执行一次固定 bootstrap。
-- bootstrap 默认只注册 read-only operation；typed write 必须使用单独、明确的服务端 allowlist。
+- bootstrap 只注册当前目标明确允许的 operation；typed write 和 simulation 使用固定的服务端 target。
 - `AdsSdk.local()` 只用于与 ADS 位于同一 POSIX 主机的 owner-only Unix socket。
 - `AdsSdk.forwarded()` 只连接已经验证的本地 loopback forwarding，不自行建立 SSH 会话。
 

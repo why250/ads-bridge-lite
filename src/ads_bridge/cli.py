@@ -259,7 +259,6 @@ def _read_failure(operation: str, request_id: str | None, code: str, message: st
         operation=operation,
         error=BridgeError.from_code(code, message),
         execution_state=ExecutionState.NOT_STARTED,
-        metadata={"replayed": False},
     )
 
 

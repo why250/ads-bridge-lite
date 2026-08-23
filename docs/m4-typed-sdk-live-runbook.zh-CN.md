@@ -24,13 +24,13 @@ agent 不创建、复制、替换或删除 workspace，不得修改其他 instan
 4. 在 ADS Interactive Python Console 执行：
 
 ```python
-exec(compile(open("/home/userone/.local/share/ads-bridge/spikes/m4-myworkspace-vac-9099035561e9e842/manual_attach_myworkspace_vac.py", encoding="utf-8").read(), "manual_attach_myworkspace_vac.py", "exec"))
+exec(compile(open("/home/userone/.local/share/ads-bridge/spikes/m4-myworkspace-vac-7cd39f3b5fdd9d40/manual_attach_myworkspace_vac.py", encoding="utf-8").read(), "manual_attach_myworkspace_vac.py", "exec"))
 ```
 
 5. 将 `ADS_BRIDGE_M4_MYWORKSPACE_ATTACH_RESULT=...` 完整一行返回给 agent。
 
-固定 bootstrap 只加载指定 bundle，注册五个 read operation 与
-`schematic.parameter.inspect/preview/set`；constraint 与 exact target 由 ADS 端持有，调用方不能替换。
+固定 bootstrap 只加载指定 bundle，注册固定 read operation、
+`schematic.parameter.inspect/preview/set` 与 `simulation.run`；constraint、design 与结果点均由 ADS 端持有，调用方不能替换。
 
 ## Agent 执行的 typed smoke
 
@@ -43,6 +43,26 @@ endpoint ready 后，agent 通过公共 `AdsSdk`：
 
 `preview` 只用于查看当前值和拟议值，不是执行令牌。若写请求已发出而后续检查异常，脚本只对同一 exact target
 fresh inspect，并在必要时 `set("1 mV")` 恢复；不会换 request ID 自动重试。出现 completion unknown 时停止并保留状态。
+
+## M5 最小真实仿真 smoke
+
+保持同一 workspace、schematic 和 bootstrap 运行，在本地仓库执行：
+
+```powershell
+python spikes/m4_05/run_myworkspace_simulation_live.py
+```
+
+脚本通过公共 `AdsSdk` 调用 `sdk.simulation.run()`，生成 fresh netlist、等待 ADS 同步完成，并读取新生成的结果。已验证证据：
+
+```text
+dataset: m5_minimal.ds
+block:   Sweep1.DC1.DC
+point:   IBB=20e-6 A, VCE=0 V
+result:  IC.i=-6.263984142660266e-05 A
+bundle:  79bba850b387a820fa9b06d57ff71498d02deadc7a4e60685e8b7a5221094224
+```
+
+这是一个固定 design、固定结果点的最小闭环，不是通用仿真或 dataset 抽象。
 
 ## 最终 restart 只读回读
 
@@ -62,7 +82,7 @@ ADS 进程不存在且没有 holder，才可只 unlink 精确的 ads-bridge runt
 如果希望退出 ADS 前同步移除 socket，或 ADS 需要继续运行而 Bridge 应单独关闭，可在 Console 调用：
 
 ```python
-from ads_bridge import stop_addon
+from ads_bridge.addon import stop_addon
 stop_addon()
 ```
 

@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Any, Final, Protocol, TypeAlias
 
 from ads_bridge._json import JSONValue
-from ads_bridge._request_cache import RequestCache
 from ads_bridge.dispatcher import MainThreadDispatcher, OperationHandler
 from ads_bridge.errors import BridgeError
 from ads_bridge.operations import DEFAULT_OPERATION_REGISTRY, OperationRegistry
@@ -376,7 +375,6 @@ class _QtLocalEndpoint:
         self._dispatcher = dispatcher
         self._connections: dict[int, _ConnectionState] = {}
         self._admission = _EndpointAdmission()
-        self._request_cache = RequestCache()
         self._closed = False
         self._response_count = 0
         self._socket_identity: _FileIdentity | None = None
@@ -454,7 +452,6 @@ class _QtLocalEndpoint:
             "response_count": self._response_count,
             "dispatcher": dispatcher,
             **self._admission.status(),
-            **self._request_cache.status(),
         }
 
     def _accept_connections(self) -> None:
@@ -505,12 +502,7 @@ class _QtLocalEndpoint:
         except ProtocolError as exc:
             self._write_protocol_error(state.socket, exc)
             return
-        immediate_result = self._request_cache.begin(request)
-        if immediate_result is not None:
-            self._write_result(state.socket, immediate_result)
-            return
         if not self._admission.request_enqueued():
-            self._request_cache.abandon(request)
             self._write_protocol_error(
                 state.socket,
                 ProtocolError(
@@ -531,7 +523,7 @@ class _QtLocalEndpoint:
             operation=error.operation,
             error=BridgeError.from_code(error.code, error.safe_message),
             execution_state=ExecutionState.NOT_STARTED,
-            metadata={"timing_ms": {"queue": 0, "execution": 0, "total": 0}, "replayed": False},
+            metadata={"timing_ms": {"queue": 0, "execution": 0, "total": 0}},
         )
         self._write_result(socket_object, result)
 
@@ -539,10 +531,8 @@ class _QtLocalEndpoint:
         self._admission.request_dequeued()
         state = self._connections.get(pending.connection_key)
         if state is None:
-            self._request_cache.abandon(pending.request)
             return
         result = self._dispatcher.dispatch(pending.request, received_at=pending.received_at)
-        result = self._request_cache.complete(pending.request, result)
         self._write_result(state.socket, result)
 
     def _write_result(self, socket_object: Any, result: ExecutionResult) -> None:
@@ -559,7 +549,6 @@ class _QtLocalEndpoint:
                     "Structured operation result exceeds the response byte limit.",
                 ),
                 execution_state=ExecutionState.COMPLETED,
-                metadata={"replayed": result.metadata.get("replayed") is True},
             )
             frame = encode_result(fallback)
         socket_object.write(frame)
@@ -616,7 +605,6 @@ class _QtLocalEndpoint:
                 _remove_exact_owned_socket(self.socket_path, self._socket_identity)
         finally:
             self._process_lock.release()
-            self._request_cache.clear()
             with suppress(RuntimeError, TypeError):
                 self._application.aboutToQuit.disconnect(self._stop_on_application_quit)
             self._closed = True

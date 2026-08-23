@@ -3,7 +3,7 @@
 > 本文件只回答三件事：项目要做什么、现在做到哪里、下一步做什么。
 > 实现细节、测试记录和历史调查放在代码、测试或专题文档中，不在这里重复。
 > 任务只看本文件。R0 路线说明和能力对照表不是当前 backlog。
-> 最后更新：2026-08-20
+> 最后更新：2026-08-23
 
 ## 项目目标
 
@@ -24,14 +24,15 @@ connect → inspect schematic → read/change parameter → save → simulate �
 
 | 项目 | 状态 |
 | --- | --- |
-| 当前阶段 | M4 减法重构已完成 |
-| 已经可用 | 连接 ADS、读取 workspace/原理图、读取参数、写入、保存和重新读取 |
-| 真实验证 | 已在用户指定的 `MyWorkspace_wrk` 完成 `SRC3.Vac: 1 mV → 2 mV → 1 mV` |
+| 当前阶段 | M5 最小真实仿真已完成并冻结 |
+| 已经可用 | 连接 ADS、读取 workspace/原理图、读写并保存参数、运行固定仿真并读取一个结果 |
+| M4 真实验证 | 已用当前 bundle 在 `MyWorkspace_wrk` 完成 `SRC3.Vac: 1 mV → 2 mV → 1 mV` |
+| M5 真实验证 | `BJT_IV_Gm_PowerCalcs` 仿真成功；在 `IBB=20 µA, VCE=0 V` 读得 `IC.i=-6.263984142660266e-05 A` |
 | 重启验证 | ADS 重启后仍读取到 `SRC3.Vac = 1 mV` |
-| 当前任务 | 无；用户 API 为 inspect / 可选 preview / set，不再携带 fingerprint/CAS |
-| 下一阶段 | M5 最小真实仿真 |
+| 当前任务 | 无；M5 Definition of Done 已满足 |
+| 下一阶段 | 未安排；没有新需求时不开始 M5A、sweep 或 optimization |
 
-用户的 workspace 和原理图目前没有遗留修改，ADS 已退出。
+用户的 workspace 和原理图没有遗留修改。
 
 ## 已完成
 
@@ -40,8 +41,9 @@ connect → inspect schematic → read/change parameter → save → simulate �
 - [x] 在 ADS GUI 线程中执行固定操作。
 - [x] 提供 workspace、library 和 schematic 的结构化读取。
 - [x] 完成参数写入、保存、恢复和 ADS 重启后的真实验证。
+- [x] 从 Python 触发一次真实 ADS 仿真，并从新生成的 dataset 读取明确结果。
 
-## 当前工作：M4 减法重构
+## M4 冻结交付
 
 - [x] 公共 SDK 支持 connect → inspect → set（写、save、回读），不必理解哈希。
 - [x] 写路径用值比较：读 → 写 → save → 回读；回读不等于目标值则失败。
@@ -58,16 +60,16 @@ connect → inspect schematic → read/change parameter → save → simulate �
 - 不得换 request ID 自动重试。
 - 不为臆想的多用户/并发故障补机制或测试。
 
-## 下一步：M5 最小真实仿真
+## M5 冻结交付
 
-减法完成前不要开始 M5。完成后只做一个最小闭环：
+- [x] 固定使用 `/home/userone/Desktop/MyWorkspace_wrk` 中已打开的
+  `MyLibrary_lib:BJT_IV_Gm_PowerCalcs:schematic`。
+- [x] `sdk.simulation.run()` 生成 netlist，同步运行仿真并定位新生成的 `m5_minimal.ds`。
+- [x] 从 `Sweep1.DC1.DC` 读取 `IBB=20 µA, VCE=0 V` 处的
+  `IC.i=-6.263984142660266e-05 A`。
+- [x] 真实 ADS smoke、相关单元测试、Ruff 和严格 mypy 均通过。
 
-1. 从用户指定的一个原理图生成 netlist。
-2. 启动一次 ADS headless simulation。
-3. 确认仿真成功或返回清楚的失败信息。
-4. 读取一个标量或一小段波形，并通过 Python SDK 返回类型化结果。
-
-开始真实仿真前，需要用户指定用于测试的 workspace、原理图和期望读取的结果。
+当前没有下一阶段。除非出现新的明确需求，不开始 M5A、sweep 或 optimization。
 
 ## 暂不做
 
@@ -96,5 +98,5 @@ connect → inspect schematic → read/change parameter → save → simulate �
 - [README](README.md)：安装、连接和最小 SDK 示例。
 - [M4 操作手册](docs/m4-typed-sdk-live-runbook.zh-CN.md)：需要真实 ADS 操作时使用。
 - [M4 规格](docs/plan/m4-loader-and-safe-write.md)：内部设计背景，不作为日常任务清单。
-- [M5 规格](docs/plan/m5-simulation-and-data.md)：开始最小真实仿真时按需查看。
+- [M5 规格](docs/plan/m5-simulation-and-data.md)：已冻结交付的设计背景，不作为当前 backlog。
 - [M0–M3 摘要](docs/plan/completed-m0-m3.md)：早期阶段的简要记录。

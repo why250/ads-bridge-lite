@@ -18,9 +18,37 @@ from ads_bridge.m4_myworkspace_target import (  # noqa: E402
     M4_MYWORKSPACE_CONSTRAINT_NAME,
     M4_MYWORKSPACE_CONSTRAINT_PROVENANCE,
     M4_MYWORKSPACE_PATH,
+    M5_SIMULATION_OPERATION,
+    M5_SIMULATION_RESULT_SCHEMA,
     M4MyWorkspaceConfigurationError,
 )
+from ads_bridge.operations import RiskLevel  # noqa: E402
 from ads_bridge.parameter_validation import ParameterValueKind  # noqa: E402
+from ads_bridge.protocol import PROTOCOL, RequestEnvelope  # noqa: E402
+
+REQUEST_ID = "5e6f063f-626c-4b8b-b8e2-8ec9aec54ef8"
+
+
+class _Loc:
+    def __getitem__(self, key: object) -> float:
+        if key != ((20e-6, 0.0), "IC.i"):
+            raise KeyError(key)
+        return -6.263984142660266e-05
+
+
+class _DatasetContext:
+    varblock_names = ("Sweep1.DC1.DC",)
+
+    def __enter__(self) -> _DatasetContext:
+        return self
+
+    def __exit__(self, *_arguments: object) -> None:
+        return None
+
+    def __getitem__(self, name: str) -> object:
+        if name != "Sweep1.DC1.DC":
+            raise KeyError(name)
+        return SimpleNamespace(to_dataframe=lambda: SimpleNamespace(loc=_Loc()))
 
 
 class M4MyWorkspaceTargetTests(unittest.TestCase):
@@ -107,9 +135,77 @@ class M4MyWorkspaceTargetTests(unittest.TestCase):
         self.assertEqual(service_type.call_args.args[1:], (M4_MYWORKSPACE_CONSTRAINT_NAME, adapter))
 
     def test_factory_rejects_invalid_workspace_path(self) -> None:
-        with mock.patch.object(target_module, "M4_MYWORKSPACE_PATH", "relative"):
-            with self.assertRaises(M4MyWorkspaceConfigurationError):
-                target_module.create_m4_myworkspace_src3_vac_service()
+        with (
+            mock.patch.object(target_module, "M4_MYWORKSPACE_PATH", "relative"),
+            self.assertRaises(M4MyWorkspaceConfigurationError),
+        ):
+            target_module.create_m4_myworkspace_src3_vac_service()
+
+    def test_fixed_simulation_runs_fresh_netlist_and_reads_one_dc_value(self) -> None:
+        output_directories: list[Path] = []
+
+        class Simulator:
+            def run_netlist(self, netlist: str, **arguments: object) -> None:
+                self.netlist = netlist
+                output = Path(str(arguments["output_dir"]))
+                output_directories.append(output)
+                (output / "m5_minimal.ds").touch()
+
+        design = SimpleNamespace(generate_netlist=lambda: "DC:DC1")
+        handler = target_module._create_m5_simulation_handler(
+            lambda: design,
+            Simulator,
+            lambda _path: _DatasetContext(),
+        )
+        request = RequestEnvelope(
+            PROTOCOL,
+            REQUEST_ID,
+            M5_SIMULATION_OPERATION,
+            RiskLevel.RUN,
+            30_000,
+            {},
+            {},
+        )
+
+        result = handler(request)
+
+        self.assertIsInstance(result, dict)
+        assert isinstance(result, dict)
+        self.assertEqual(result["schema"], M5_SIMULATION_RESULT_SCHEMA)
+        self.assertTrue(result["simulation_completed"])
+        self.assertEqual(result["dataset_name"], "m5_minimal.ds")
+        self.assertEqual(result["varblock"], "Sweep1.DC1.DC")
+        self.assertEqual(result["value_amperes"], -6.263984142660266e-05)
+        self.assertEqual(len(output_directories), 1)
+        self.assertFalse(output_directories[0].exists())
+
+    def test_fixed_simulation_failure_never_reads_an_existing_dataset(self) -> None:
+        opened: list[str] = []
+
+        class Simulator:
+            def run_netlist(self, _netlist: str, **_arguments: object) -> None:
+                raise RuntimeError("simulator failed")
+
+        handler = target_module._create_m5_simulation_handler(
+            lambda: SimpleNamespace(generate_netlist=lambda: "DC:DC1"),
+            Simulator,
+            lambda path: opened.append(path),
+        )
+        request = RequestEnvelope(
+            PROTOCOL,
+            REQUEST_ID,
+            M5_SIMULATION_OPERATION,
+            RiskLevel.RUN,
+            30_000,
+            {},
+            {},
+        )
+
+        result = handler(request)
+
+        self.assertEqual(getattr(result, "code", None), "ADS_SIMULATION_FAILED")
+        self.assertEqual(getattr(result, "details", None), {"phase": "run_simulation"})
+        self.assertEqual(opened, [])
 
 
 if __name__ == "__main__":

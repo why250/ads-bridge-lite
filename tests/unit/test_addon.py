@@ -317,7 +317,6 @@ class AddonLifecycleTests(unittest.TestCase):
             release=release_lock,
         )
         endpoint._socket_identity = addon_module._FileIdentity(11, 23)
-        endpoint._request_cache = SimpleNamespace(clear=mock.Mock())
         endpoint._application = SimpleNamespace(aboutToQuit=SimpleNamespace(disconnect=mock.Mock()))
         endpoint._response_count = 3
 

@@ -11,7 +11,9 @@ SOURCE_ROOT = Path(__file__).resolve().parents[2] / "src"
 if str(SOURCE_ROOT) not in sys.path:
     sys.path.insert(0, str(SOURCE_ROOT))
 
-from ads_bridge import DeploymentManager, SSHRunner, build_deployment_bundle, load_profile  # noqa: E402
+from ads_bridge.config import load_profile  # noqa: E402
+from ads_bridge.deployment import DeploymentManager, build_deployment_bundle  # noqa: E402
+from ads_bridge.ssh import SSHRunner  # noqa: E402
 
 CLIENT_ID = "m4-typed-sdk"
 PROFILE_NAME = "IC_Server"

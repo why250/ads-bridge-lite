@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Generic, Protocol, TypeVar, cast
 
 from ads_bridge._json import JSONValue
+from ads_bridge.catalog import CatalogReference
 from ads_bridge.change_preview import ChangePreview
 from ads_bridge.client import AdsClient, ForwardedAdsClient
 from ads_bridge.facade import AdsReadClient
+from ads_bridge.m4_myworkspace_target import M5_SIMULATION_OPERATION, M5_SIMULATION_RESULT_SCHEMA
 from ads_bridge.parameter_handler import PARAMETER_INSPECT_OPERATION, PARAMETER_PREVIEW_OPERATION
 from ads_bridge.parameter_validation import (
     PARAMETER_STATE_SCHEMA,
@@ -30,6 +33,15 @@ _CONSTRAINT_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$"
 
 class SdkResponseError(RuntimeError):
     """A successful transport response violated a typed SDK result schema."""
+
+
+def _finite_float(value: object, *, field: str) -> float:
+    if type(value) not in {int, float}:
+        raise ValueError(f"{field} must be a finite number")
+    parsed = float(cast(int | float, value))
+    if not math.isfinite(parsed):
+        raise ValueError(f"{field} must be a finite number")
+    return parsed
 
 
 class SdkOperationCaller(Protocol):
@@ -208,6 +220,111 @@ class ParameterCallResult(Generic[ParameterValue]):
         return self.execution.ok
 
 
+@dataclass(frozen=True)
+class SimulationResult:
+    """The one DC value returned by the fixed real M5 simulation."""
+
+    target: CatalogReference
+    dataset_name: str
+    varblock: str
+    ibb_amperes: float
+    vce_volts: float
+    variable: str
+    value_amperes: float
+
+    @classmethod
+    def from_dict(cls, value: Mapping[str, object]) -> SimulationResult:
+        """Parse the exact fixed simulation result schema."""
+
+        expected = {
+            "schema",
+            "operation",
+            "target",
+            "simulation_completed",
+            "dataset_name",
+            "varblock",
+            "ibb_amperes",
+            "vce_volts",
+            "variable",
+            "value_amperes",
+        }
+        if (
+            set(value) != expected
+            or value["schema"] != M5_SIMULATION_RESULT_SCHEMA
+            or value["operation"] != M5_SIMULATION_OPERATION
+            or value["simulation_completed"] is not True
+        ):
+            raise ValueError("simulation result fields do not match the fixed schema")
+        target = value["target"]
+        strings = (value["dataset_name"], value["varblock"], value["variable"])
+        if not isinstance(target, Mapping) or not all(isinstance(item, str) and item for item in strings):
+            raise ValueError("simulation result target or name field is invalid")
+        ibb_amperes = _finite_float(value["ibb_amperes"], field="ibb_amperes")
+        vce_volts = _finite_float(value["vce_volts"], field="vce_volts")
+        value_amperes = _finite_float(value["value_amperes"], field="value_amperes")
+        return cls(
+            target=CatalogReference.from_dict(cast(Mapping[str, object], target)),
+            dataset_name=cast(str, strings[0]),
+            varblock=cast(str, strings[1]),
+            ibb_amperes=ibb_amperes,
+            vce_volts=vce_volts,
+            variable=cast(str, strings[2]),
+            value_amperes=value_amperes,
+        )
+
+
+@dataclass(frozen=True)
+class SimulationCallResult:
+    """Preserve transport completion beside the fixed typed simulation value."""
+
+    execution: ExecutionResult
+    value: SimulationResult | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.execution, ExecutionResult):
+            raise TypeError("simulation call result requires an ExecutionResult")
+        if self.execution.ok and self.value is None:
+            raise ValueError("successful simulation calls require a typed value")
+
+    @property
+    def ok(self) -> bool:
+        return self.execution.ok
+
+
+class AdsSimulationClient:
+    """Run the single fixed real simulation exposed for M5."""
+
+    def __init__(self, caller: SdkOperationCaller) -> None:
+        if not callable(getattr(caller, "call_sdk_operation", None)):
+            raise TypeError("simulation client caller must provide call_sdk_operation")
+        self._caller = caller
+
+    def run(
+        self,
+        *,
+        deadline_ms: int | None = None,
+        request_id: str | None = None,
+    ) -> SimulationCallResult:
+        """Generate, run, and read the one approved MyWorkspace simulation."""
+
+        result = self._caller.call_sdk_operation(
+            M5_SIMULATION_OPERATION,
+            payload={},
+            deadline_ms=deadline_ms,
+            request_id=request_id,
+        )
+        if not result.ok:
+            return SimulationCallResult(result, None)
+        data = result.data
+        if data is None:  # pragma: no cover - enforced by ExecutionResult
+            raise SdkResponseError("successful simulation result did not contain data")
+        try:
+            parsed = SimulationResult.from_dict(data)
+        except (TypeError, ValueError) as exc:
+            raise SdkResponseError("successful simulation result violates the typed schema") from exc
+        return SimulationCallResult(result, parsed)
+
+
 class AdsParameterClient:
     """Typed inspect, preview, and set facade for one allowlisted parameter."""
 
@@ -293,6 +410,7 @@ class AdsSdk:
             raise TypeError("AdsSdk caller does not implement the strict SDK transport")
         self._read = AdsReadClient(caller)
         self._parameters = AdsParameterClient(caller)
+        self._simulation = AdsSimulationClient(caller)
 
     @classmethod
     def local(cls, socket_path: str, *, timeout_seconds: float = 20.0) -> AdsSdk:
@@ -317,6 +435,12 @@ class AdsSdk:
         """Return the typed allowlisted parameter facade."""
 
         return self._parameters
+
+    @property
+    def simulation(self) -> AdsSimulationClient:
+        """Return the one fixed M5 simulation operation."""
+
+        return self._simulation
 
 
 def _parse_success(
@@ -345,6 +469,7 @@ def _optional_state(value: object, *, field: str) -> ParameterStateView | None:
 
 __all__ = [
     "AdsParameterClient",
+    "AdsSimulationClient",
     "AdsSdk",
     "ChangePreview",
     "NormalizedParameterValue",
@@ -353,5 +478,7 @@ __all__ = [
     "ParameterStateView",
     "ParameterTarget",
     "SdkResponseError",
+    "SimulationCallResult",
+    "SimulationResult",
     "WriteOutcome",
 ]

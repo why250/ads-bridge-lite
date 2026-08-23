@@ -13,8 +13,10 @@ SOURCE_ROOT = Path(__file__).resolve().parents[2] / "src"
 if str(SOURCE_ROOT) not in sys.path:
     sys.path.insert(0, str(SOURCE_ROOT))
 
-from ads_bridge import LocalPortForward, SSHRunner, load_profile  # noqa: E402
+from ads_bridge.config import load_profile  # noqa: E402
+from ads_bridge.forwarding import LocalPortForward  # noqa: E402
 from ads_bridge.sdk import AdsSdk, ParameterApplyResult, ParameterCallResult  # noqa: E402
+from ads_bridge.ssh import SSHRunner  # noqa: E402
 
 PROFILE_NAME: Final = "IC_Server"
 SSH_EXECUTABLE: Final = r"C:\Program Files\Git\usr\bin\ssh.exe"

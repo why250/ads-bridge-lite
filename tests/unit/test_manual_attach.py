@@ -15,6 +15,10 @@ if str(SOURCE_ROOT) not in sys.path:
 
 import ads_bridge.manual_attach as manual_module  # noqa: E402
 from ads_bridge._json import JSONValue  # noqa: E402
+from ads_bridge.m4_myworkspace_target import (  # noqa: E402
+    M5_SIMULATION_OPERATION,
+    M5_TYPED_SDK_OPERATION_REGISTRY,
+)
 from ads_bridge.operations import (  # noqa: E402
     DEFAULT_OPERATION_REGISTRY,
     RAW_DEMO_OPERATION_REGISTRY,
@@ -198,13 +202,19 @@ class ManualAttachTests(unittest.TestCase):
                 "create_m4_myworkspace_src3_vac_service",
                 return_value=service,
             ) as service_factory,
+            mock.patch.object(
+                manual_module,
+                "create_m5_myworkspace_simulation_handler",
+                return_value=_read_handler,
+            ) as simulation_factory,
         ):
             result = manual_module.manual_attach_m4_myworkspace_src3_vac(SOCKET_PATH)
 
         self.assertEqual(result["attach_mode"], "manual_console_m4_myworkspace_src3_vac")
-        self.assertEqual(tuple(captured_handlers), manual_module._M4_PARAMETER_OPERATIONS)
-        self.assertEqual(captured_registries, [TYPED_PARAMETER_OPERATION_REGISTRY])
+        self.assertEqual(tuple(captured_handlers), (*manual_module._M4_PARAMETER_OPERATIONS, M5_SIMULATION_OPERATION))
+        self.assertEqual(captured_registries, [M5_TYPED_SDK_OPERATION_REGISTRY])
         service_factory.assert_called_once_with()
+        simulation_factory.assert_called_once_with()
 
     def test_readonly_and_raw_demo_modes_cannot_replace_each_other(self) -> None:
         manual_module._MANUAL_SESSION = manual_module._ManualAttachSession(

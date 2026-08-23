@@ -24,10 +24,13 @@ from ads_bridge.client import (  # noqa: E402
     ResponseProtocolError,
 )
 from ads_bridge.errors import BridgeError  # noqa: E402
+from ads_bridge.m4_myworkspace_target import (  # noqa: E402
+    M5_SIMULATION_OPERATION,
+    M5_TYPED_SDK_OPERATION_REGISTRY,
+)
 from ads_bridge.operations import RAW_DEMO_OPERATION_REGISTRY  # noqa: E402
 from ads_bridge.parameter_handler import (  # noqa: E402
     PARAMETER_INSPECT_OPERATION,
-    TYPED_PARAMETER_OPERATION_REGISTRY,
 )
 from ads_bridge.protocol import ProtocolError, decode_request  # noqa: E402
 from ads_bridge.results import ExecutionResult, ExecutionState, encode_result  # noqa: E402
@@ -253,7 +256,7 @@ class AdsClientTests(unittest.TestCase):
         observed: list[object] = []
 
         def sdk_response(frame: bytes) -> bytes:
-            request = decode_request(frame[:-1], registry=TYPED_PARAMETER_OPERATION_REGISTRY)
+            request = decode_request(frame[:-1], registry=M5_TYPED_SDK_OPERATION_REGISTRY)
             observed.extend((request.operation, request.risk.value, request.payload))
             return encode_result(ExecutionResult.success(request, data={"accepted": True}))
 
@@ -274,6 +277,17 @@ class AdsClientTests(unittest.TestCase):
             observed,
             [PARAMETER_INSPECT_OPERATION, "read", {"constraint_name": "fixture.src1.vdc"}],
         )
+
+        observed.clear()
+        with (
+            mock.patch("ads_bridge.client._validate_local_endpoint", return_value=(1000, 1)),
+            mock.patch("ads_bridge.client._validate_peer_credentials"),
+            mock.patch("ads_bridge.client.socket.socket", return_value=_FakeSocket(sdk_response)),
+        ):
+            simulation = client.call_sdk_operation(M5_SIMULATION_OPERATION, payload={})
+
+        self.assertTrue(simulation.ok)
+        self.assertEqual(observed, [M5_SIMULATION_OPERATION, "run", {}])
         with self.assertRaises(ProtocolError):
             client.call_sdk_operation("script.execute", payload={"language": "python", "source": "pass"})
 
